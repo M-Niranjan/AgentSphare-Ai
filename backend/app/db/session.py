@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncGenerator
 
 from sqlalchemy import event
@@ -22,14 +23,18 @@ def _build_engine():
     kwargs: dict = {"echo": False, "future": True}
 
     if settings.is_postgres:
-        # In serverless Vercel environments, NullPool or small pool prevents connection exhaustion
-        if settings.environment == "production":
+        # In serverless Vercel environments, NullPool + statement_cache_size=0 avoids pool/PgBouncer errors
+        kwargs["connect_args"] = {"statement_cache_size": 0}
+        if settings.environment == "production" or os.environ.get("VERCEL") == "1":
             kwargs["poolclass"] = NullPool
         else:
             kwargs["pool_size"] = settings.db_pool_size
             kwargs["max_overflow"] = settings.db_max_overflow
             kwargs["pool_pre_ping"] = True
     else:
+        if os.environ.get("VERCEL") == "1" and url.startswith("sqlite+aiosqlite:///./"):
+            # Vercel's /var/task root is read-only; fall back to /tmp so cold start never crashes
+            url = "sqlite+aiosqlite:////tmp/agentsphere_local.db"
         kwargs["connect_args"] = {"check_same_thread": False}
 
     eng = create_async_engine(url, **kwargs)

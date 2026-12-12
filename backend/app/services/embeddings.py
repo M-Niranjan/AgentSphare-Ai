@@ -8,7 +8,6 @@ import re
 from typing import Sequence
 
 import httpx
-import numpy as np
 
 from app.core.config import get_settings
 
@@ -85,7 +84,7 @@ def _compute_local_semantic_vector(text: str, dim: int = 768) -> list[float]:
     """Build a deterministic 768-d semantic vector combining concept-cluster axes and hashed n-grams."""
     lower = text.lower()
     tokens = _tokenize(lower)
-    vec = np.zeros(dim, dtype=np.float64)
+    vec = [0.0] * dim
 
     # First 64 dimensions: orthogonal semantic concept subspace (high signal, zero collision)
     concept_names = list(CONCEPT_LEXICONS.keys())
@@ -105,7 +104,9 @@ def _compute_local_semantic_vector(text: str, dim: int = 768) -> list[float]:
         if score > 0:
             # Spread each concept across a dedicated 4-dim block in [0..63]
             base = idx * 4
-            vec[base : base + 4] += score * 1.4
+            delta = score * 1.4
+            for pos in range(base, min(base + 4, dim)):
+                vec[pos] += delta
 
     # Propagate complementary semantic bridges cleanly without leaking automotive posts into retail/food
     auto_active = concept_scores.get("automotive_ev_mobility", 0.0) > 0.8
@@ -113,11 +114,15 @@ def _compute_local_semantic_vector(text: str, dim: int = 768) -> list[float]:
         s_val = concept_scores.get(src, 0.0)
         d_val = concept_scores.get(dst, 0.0)
         if s_val > 0:
-            dst_idx = concept_names.index(dst)
-            vec[dst_idx * 4 : dst_idx * 4 + 4] += s_val * factor * 0.55
+            dst_base = concept_names.index(dst) * 4
+            delta = s_val * factor * 0.55
+            for pos in range(dst_base, min(dst_base + 4, dim)):
+                vec[pos] += delta
         if d_val > 0 and not (auto_active and src in ("food_delivery_dining", "ecommerce_retail_logistics")):
-            src_idx = concept_names.index(src)
-            vec[src_idx * 4 : src_idx * 4 + 4] += d_val * factor * 0.35
+            src_base = concept_names.index(src) * 4
+            delta = d_val * factor * 0.35
+            for pos in range(src_base, min(src_base + 4, dim)):
+                vec[pos] += delta
 
     # Remaining dimensions [64..dim): signed feature-hashed unigrams + bigrams + char 4-grams
     subspace_start = 64
@@ -137,22 +142,29 @@ def _compute_local_semantic_vector(text: str, dim: int = 768) -> list[float]:
         weight = 0.22 if feat.startswith("c:") else (0.55 if "_" in feat else 0.70)
         vec[bucket] += sign * weight
 
-    norm = float(np.linalg.norm(vec))
+    norm = math.sqrt(sum(x * x for x in vec))
     if norm > 1e-12:
-        vec = vec / norm
-    return [round(float(x), 6) for x in vec]
+        return [round(x / norm, 6) for x in vec]
+    return [0.0] * dim
 
 
 def cosine_similarity(vec_a: Sequence[float], vec_b: Sequence[float]) -> float:
     """Compute bounded [0.0, 1.0] cosine similarity between two equal-length vectors."""
     if not vec_a or not vec_b or len(vec_a) != len(vec_b):
         return 0.0
-    a = np.asarray(vec_a, dtype=np.float64)
-    b = np.asarray(vec_b, dtype=np.float64)
-    denom = float(np.linalg.norm(a) * np.linalg.norm(b))
+    dot = 0.0
+    norm_a_sq = 0.0
+    norm_b_sq = 0.0
+    for x, y in zip(vec_a, vec_b):
+        fx = float(x)
+        fy = float(y)
+        dot += fx * fy
+        norm_a_sq += fx * fx
+        norm_b_sq += fy * fy
+    denom = math.sqrt(norm_a_sq) * math.sqrt(norm_b_sq)
     if denom <= 1e-12:
         return 0.0
-    sim = float(np.dot(a, b) / denom)
+    sim = dot / denom
     return max(0.0, min(1.0, sim))
 
 
