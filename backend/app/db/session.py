@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import AsyncGenerator
 
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.pool import NullPool
@@ -74,3 +74,13 @@ async def init_db_schema() -> None:
     if not settings.is_postgres:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            # Idempotent additive column check for existing local SQLite databases
+            cols = {row[1] for row in (await conn.execute(text("PRAGMA table_info(posts)"))).fetchall()}
+            if "category" not in cols:
+                await conn.execute(text("ALTER TABLE posts ADD COLUMN category VARCHAR(48) NOT NULL DEFAULT 'intelligence'"))
+            if "source_url" not in cols:
+                await conn.execute(text("ALTER TABLE posts ADD COLUMN source_url TEXT"))
+            if "media_items" not in cols:
+                await conn.execute(text("ALTER TABLE posts ADD COLUMN media_items JSON NOT NULL DEFAULT '[]'"))
+            if "lifecycle_status" not in cols:
+                await conn.execute(text("ALTER TABLE posts ADD COLUMN lifecycle_status VARCHAR(24) NOT NULL DEFAULT 'published'"))

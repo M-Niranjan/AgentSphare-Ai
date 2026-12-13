@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 380" fill="none">
+  <defs>
+    <linearGradient id="bg-fk" x1="0" y1="0" x2="800" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#071124"/>
+      <stop offset="60%" stop-color="#0E1D3B"/>
+      <stop offset="100%" stop-color="#172554"/>
+    </linearGradient>
+    <linearGradient id="accent-fk" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="380" rx="16" fill="url(#bg-fk)"/>
+  <g opacity="0.18" stroke="#3B82F6" stroke-width="1">
+    <path d="M0 95H800M0 190H800M0 285H800M160 0V380M320 0V380M480 0V380M640 0V380"/>
+  </g>
+  <rect x="44" y="42" width="170" height="26" rx="13" fill="#1E3A8A" fill-opacity="0.55" stroke="#3B82F6" stroke-opacity="0.6"/>
+  <text x="129" y="59" text-anchor="middle" fill="#93C5FD" font-family="system-ui,sans-serif" font-size="11" font-weight="600">SIMULATED DEMO CAMPAIGN</text>
+  <text x="44" y="128" fill="#F1F5F9" font-family="system-ui,sans-serif" font-size="30" font-weight="700">Festive Electronics &amp; Logistics</text>
+  <text x="44" y="162" fill="#94A3B8" font-family="system-ui,sans-serif" font-size="15">Nationwide fulfillment nodes · Instant payment rail compatibility</text>
+  <g transform="translate(44,210)">
+    <rect width="210" height="114" rx="12" fill="#0D192F" stroke="#1D2D47"/>
+    <text x="18" y="34" fill="#64748B" font-family="system-ui,sans-serif" font-size="11" font-weight="600">SECTOR FOCUS</text>
+    <text x="18" y="64" fill="#F1F5F9" font-family="system-ui,sans-serif" font-size="18" font-weight="700">E-Commerce &amp; Retail</text>
+    <text x="18" y="92" fill="#22D3EE" font-family="monospace" font-size="12">#electronics #logistics</text>
+  </g>
+  <g transform="translate(274,210)">
+    <rect width="210" height="114" rx="12" fill="#0D192F" stroke="#1D2D47"/>
+    <text x="18" y="34" fill="#64748B" font-family="system-ui,sans-serif" font-size="11" font-weight="600">SYNERGY TARGETS</text>
+    <text x="18" y="64" fill="#F1F5F9" font-family="system-ui,sans-serif" font-size="18" font-weight="700">UPI &amp; Card EMI Rails</text>
+    <text x="18" y="92" fill="#3B82F6" font-family="monospace" font-size="12">#checkout #fintech</text>
+  </g>
+  <g transform="translate(540,74)">
+    <circle cx="105" cy="115" r="88" stroke="url(#accent-fk)" stroke-width="2" stroke-dasharray="6 6" opacity="0.7"/>
+    <circle cx="105" cy="115" r="46" fill="#13213A" stroke="#3B82F6" stroke-width="2"/>
+    <rect x="85" y="98" width="40" height="34" rx="6" fill="#2563EB"/>
+    <path d="M95 115H115M105 105V125" stroke="#F1F5F9" stroke-width="2.5" stroke-linecap="round"/>
+  </g>
+</svg>

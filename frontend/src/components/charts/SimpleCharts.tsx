@@ -48,3 +48,35 @@ export function BarComparisonChart({
     </div>
   );
 }
+
+export function MetricDistributionChart({
+  title,
+  items,
+}: {
+  title: string;
+  items: { label: string; value: number; color: string }[];
+}) {
+  const maxVal = Math.max(1, ...items.map((item) => item.value));
+
+  return (
+    <div className="neural-surface p-4 space-y-3">
+      <div className="text-xs font-semibold text-[var(--text-primary)]">{title}</div>
+      <div className="space-y-2.5">
+        {items.map((item) => (
+          <div key={item.label} className="space-y-1 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[var(--text-secondary)] truncate">{item.label}</span>
+              <span className="font-mono text-[11px] font-medium text-[var(--text-primary)]">{item.value}</span>
+            </div>
+            <div className="h-2 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+              <div
+                className="h-full rounded-full transition-[width] duration-300"
+                style={{ width: `${Math.max(4, (item.value / maxVal) * 100)}%`, backgroundColor: item.color }}
+              />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

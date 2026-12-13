@@ -243,6 +243,10 @@ class Post(Base):
     normalized_content: Mapped[str] = mapped_column(Text, default="", nullable=False)
     extracted_topics: Mapped[list] = mapped_column(PortableJSON, default=list, nullable=False)
     expanded_topics: Mapped[list] = mapped_column(PortableJSON, default=list, nullable=False)
+    category: Mapped[str] = mapped_column(String(48), default="intelligence", nullable=False)
+    source_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    media_items: Mapped[list] = mapped_column(PortableJSON, default=list, nullable=False)
+    lifecycle_status: Mapped[str] = mapped_column(String(24), default="published", nullable=False)
     source_type: Mapped[str] = mapped_column(String(40), default="operator_published", nullable=False)
     moderation_status: Mapped[str] = mapped_column(String(32), default="approved", nullable=False)
     routing_status: Mapped[str] = mapped_column(String(32), default="queued", nullable=False)
@@ -468,6 +472,30 @@ class EvaluationExample(Base):
     target_agent_slug: Mapped[str] = mapped_column(String(120), nullable=False)
     expected_relevant: Mapped[bool] = mapped_column(Boolean, nullable=False)
     rationale: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class SavedPost(Base):
+    __tablename__ = "saved_posts"
+    __table_args__ = (UniqueConstraint("user_id", "post_id", name="uq_saved_post_user"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users_profiles.id", ondelete="CASCADE"), nullable=False)
+    agent_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid, ForeignKey("agents.id", ondelete="SET NULL"), nullable=True)
+    post_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("posts.id", ondelete="CASCADE"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class AgentFollow(Base):
+    __tablename__ = "agent_follows"
+    __table_args__ = (
+        CheckConstraint("follower_agent_id <> target_agent_id", name="ck_distinct_follow_agents"),
+        UniqueConstraint("follower_agent_id", "target_agent_id", name="uq_agent_follow"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_uuid)
+    follower_agent_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("agents.id", ondelete="CASCADE"), nullable=False)
+    target_agent_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("agents.id", ondelete="CASCADE"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 

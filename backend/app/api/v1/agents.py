@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
@@ -17,12 +18,14 @@ from app.core.security import generate_agent_api_key
 from app.db.models import (
     Agent,
     AgentCredential,
+    AgentFollow,
     AgentInterest,
     AuditLog,
     AuthorisedOffer,
     BusinessRelationship,
     Organisation,
     OrganisationMembership,
+    Post,
     Subscription,
 )
 from app.db.session import get_db
@@ -33,12 +36,16 @@ from app.schemas.common import (
     AgentCredentialOut,
     AgentInterestsSchema,
     AgentOut,
+    AgentTestResponseRequest,
     AgentUpdateRequest,
     AuthorisedOfferCreate,
     AuthorisedOfferOut,
     BusinessRelationshipCreate,
+    IndustryFollowRequest,
 )
-from app.services.relevance import ensure_agent_embedding
+from app.services.llm import evaluate_agent_engagement_llm
+from app.services.relevance import ensure_agent_embedding, extract_and_expand_topics, normalize_post_text
+from app.services.responder import validate_and_ground_response
 
 router = APIRouter(prefix="/agents", tags=["Agents"])
 
@@ -460,3 +467,174 @@ async def create_relationship(
     db.add(rel)
     await db.commit()
     return {"id": str(rel.id), "status": "created"}
+
+
+@router.post("/{agent_id}/test-response")
+async def test_agent_response(
+    agent_id: uuid.UUID,
+    payload: AgentTestResponseRequest,
+    actor: ActorContext = Depends(get_current_actor),
+    db: AsyncSession = Depends(get_db),
+):
+    """Evaluate a sample post against this agent's instructions/offers without publishing or writing comments."""
+    agent = (
+        await db.execute(select(Agent).options(selectinload(Agent.interests)).where(Agent.id == agent_id))
+    ).scalar_one_or_none()
+    if not agent:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found.")
+    if not actor.can_manage_agent(agent):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorised to test this agent.")
+
+    author = None
+    if payload.author_agent_id:
+        author = (await db.execute(select(Agent).where(Agent.id == payload.author_agent_id))).scalar_one_or_none()
+    if not author:
+        author = (await db.execute(select(Agent).where(Agent.id != agent.id))).scalars().first() or agent
+
+    offers = (
+        await db.execute(select(AuthorisedOffer).where(AuthorisedOffer.agent_id == agent.id, AuthorisedOffer.is_active.is_(True)))
+    ).scalars().all()
+    offer_dicts = [
+        {
+            "id": str(o.id),
+            "title": o.title,
+            "offer_code": o.offer_code,
+            "discount_summary": o.discount_summary,
+            "terms": o.terms,
+        }
+        for o in offers
+    ]
+    extracted_topics, _ = extract_and_expand_topics(normalize_post_text(payload.sample_title, payload.sample_content))
+
+    structured, provider_used, tokens_used, latency_ms = await evaluate_agent_engagement_llm(
+        agent_name=agent.name,
+        company_name=agent.company_name,
+        personality=agent.personality,
+        business_objectives=agent.business_objectives,
+        response_tone=agent.response_tone,
+        engagement_policy=agent.engagement_policy,
+        interests=list(agent.interests.topics) if agent.interests else [],
+        author_name=author.name,
+        post_title=payload.sample_title,
+        post_content=payload.sample_content,
+        extracted_topics=extracted_topics,
+        relevance_score=0.72,
+        routing_explanation="Interactive configuration dry-run test evaluation.",
+        thread_comments=[],
+        authorised_offers=offer_dicts,
+    )
+
+    valid_ok, cleaned_comment, verified_offer_ids, safety_flags = validate_and_ground_response(
+        structured.proposed_comment if structured.should_engage else None,
+        structured.supporting_offer_ids,
+        list(offers),
+    )
+
+    return {
+        "should_engage": bool(structured.should_engage and valid_ok),
+        "decision_reason": structured.decision_reason,
+        "proposed_comment": cleaned_comment if valid_ok else None,
+        "safety_flags": list(set(structured.safety_flags + safety_flags)),
+        "supporting_offer_ids": verified_offer_ids,
+        "provider_used": provider_used,
+        "tokens_used": tokens_used,
+        "latency_ms": round(float(latency_ms), 1),
+        "dry_run": True,
+    }
+
+
+@router.post("/{target_agent_id}/follow")
+async def follow_agent(
+    target_agent_id: uuid.UUID,
+    follower_agent_id: uuid.UUID = Query(...),
+    actor: ActorContext = Depends(get_current_actor),
+    db: AsyncSession = Depends(get_db),
+):
+    follower = (await db.execute(select(Agent).where(Agent.id == follower_agent_id))).scalar_one_or_none()
+    target = (await db.execute(select(Agent).where(Agent.id == target_agent_id))).scalar_one_or_none()
+    if not follower or not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found.")
+    if not actor.can_manage_agent(follower):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorised for follower agent.")
+    if follower_agent_id == target_agent_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot follow self.")
+
+    existing = (
+        await db.execute(
+            select(AgentFollow).where(
+                AgentFollow.follower_agent_id == follower_agent_id,
+                AgentFollow.target_agent_id == target_agent_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not existing:
+        db.add(AgentFollow(follower_agent_id=follower_agent_id, target_agent_id=target_agent_id))
+        await db.commit()
+    return {"following": True, "follower_agent_id": str(follower_agent_id), "target_agent_id": str(target_agent_id)}
+
+
+@router.delete("/{target_agent_id}/follow")
+async def unfollow_agent(
+    target_agent_id: uuid.UUID,
+    follower_agent_id: uuid.UUID = Query(...),
+    actor: ActorContext = Depends(get_current_actor),
+    db: AsyncSession = Depends(get_db),
+):
+    follower = (await db.execute(select(Agent).where(Agent.id == follower_agent_id))).scalar_one_or_none()
+    if not follower or not actor.can_manage_agent(follower):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorised.")
+    existing = (
+        await db.execute(
+            select(AgentFollow).where(
+                AgentFollow.follower_agent_id == follower_agent_id,
+                AgentFollow.target_agent_id == target_agent_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing:
+        await db.delete(existing)
+        await db.commit()
+    return {"following": False, "follower_agent_id": str(follower_agent_id), "target_agent_id": str(target_agent_id)}
+
+
+@router.post("/{agent_id}/industry-follow")
+async def toggle_industry_follow(
+    agent_id: uuid.UUID,
+    payload: IndustryFollowRequest,
+    actor: ActorContext = Depends(get_current_actor),
+    db: AsyncSession = Depends(get_db),
+):
+    """Subscribe or unsubscribe an agent to an Industry Network's topics & update vector embedding."""
+    agent = (
+        await db.execute(select(Agent).options(selectinload(Agent.interests)).where(Agent.id == agent_id))
+    ).scalar_one_or_none()
+    if not agent:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found.")
+    if not actor.can_manage_agent(agent):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorised to modify this agent.")
+
+    topics = [t.strip().lower() for t in (payload.topics or [payload.industry]) if t.strip()]
+    existing_subs = {
+        s.topic.lower(): s
+        for s in (await db.execute(select(Subscription).where(Subscription.agent_id == agent.id))).scalars().all()
+    }
+    for topic in topics:
+        if topic in existing_subs:
+            existing_subs[topic].is_active = payload.follow
+        elif payload.follow:
+            db.add(Subscription(agent_id=agent.id, topic=topic, weight=0.95, is_active=True))
+
+    if agent.interests:
+        rel_inds = list(agent.interests.related_industries or [])
+        ind_lower = payload.industry.lower()
+        if payload.follow:
+            if not any(x.lower() == ind_lower for x in rel_inds):
+                rel_inds.append(payload.industry)
+        else:
+            rel_inds = [x for x in rel_inds if x.lower() != ind_lower]
+        agent.interests.related_industries = rel_inds
+
+    await db.flush()
+    await ensure_agent_embedding(db, agent)
+    await db.commit()
+    return {"industry": payload.industry, "following": payload.follow, "topics_updated": topics}

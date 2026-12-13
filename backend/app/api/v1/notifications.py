@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ActorContext, get_current_actor, require_admin
@@ -181,3 +181,28 @@ async def submit_feedback(
     )
     await db.commit()
     return {"id": str(fb.id), "status": "recorded"}
+
+
+@router.post("/mark-all-read")
+async def mark_all_notifications_read(
+    agent_id: Optional[uuid.UUID] = Query(default=None),
+    actor: ActorContext = Depends(get_current_actor),
+    db: AsyncSession = Depends(get_db),
+):
+    """Mark unread notifications for a scoped agent (or operator's agents) as read."""
+    now = datetime.now(timezone.utc)
+    stmt = update(Notification).where(Notification.is_read.is_(False))
+    if agent_id:
+        agent = (await db.execute(select(Agent).where(Agent.id == agent_id))).scalar_one_or_none()
+        if not agent or not actor.can_manage_agent(agent):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorised.")
+        stmt = stmt.where(Notification.recipient_agent_id == agent_id)
+    elif not actor.is_admin:
+        owned_agent_ids = (
+            await db.execute(select(Agent.id).where(Agent.organisation_id.in_(actor.organisation_ids or [uuid.UUID(int=0)])))
+        ).scalars().all()
+        stmt = stmt.where(Notification.recipient_agent_id.in_(list(owned_agent_ids) or [uuid.UUID(int=0)]))
+
+    res = await db.execute(stmt.values(is_read=True, read_at=now))
+    await db.commit()
+    return {"status": "ok", "marked_count": int(res.rowcount or 0)}

@@ -7,7 +7,9 @@ import { apiFetch, getStoredToken, setStoredToken } from "@/lib/api";
 import { signOutFirebase } from "@/lib/firebase";
 import type { Agent, UserProfile } from "@/types/api";
 
-type ThemeMode = "dark" | "light";
+type ThemeMode = "dark" | "light" | "system";
+type AccentMode = "blue" | "indigo" | "cyan";
+type DensityMode = "comfortable" | "compact";
 
 interface AuthContextValue {
   user: UserProfile | null;
@@ -18,9 +20,16 @@ interface AuthContextValue {
 }
 
 interface ThemeContextValue {
-  theme: ThemeMode;
+  theme: "dark" | "light";
+  themePreference: ThemeMode;
   setTheme: (mode: ThemeMode) => void;
   toggleTheme: () => void;
+  accent: AccentMode;
+  setAccent: (accent: AccentMode) => void;
+  density: DensityMode;
+  setDensity: (density: DensityMode) => void;
+  reducedMotion: boolean;
+  setReducedMotion: (v: boolean) => void;
 }
 
 interface ActiveAgentContextValue {
@@ -51,14 +60,23 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
 
   const [user, setUser] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
-  const [theme, setThemeState] = useState<ThemeMode>("dark");
+  const [themePreference, setThemePreference] = useState<ThemeMode>("dark");
+  const [resolvedTheme, setResolvedTheme] = useState<"dark" | "light">("dark");
+  const [accent, setAccentState] = useState<AccentMode>("blue");
+  const [density, setDensityState] = useState<DensityMode>("comfortable");
+  const [reducedMotion, setReducedMotionState] = useState(false);
   const [activeAgentId, setActiveAgentIdState] = useState<string | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
 
   const applyTheme = useCallback((mode: ThemeMode) => {
-    setThemeState(mode);
+    setThemePreference(mode);
+    let actual: "dark" | "light" = mode === "light" ? "light" : "dark";
+    if (mode === "system" && typeof window !== "undefined") {
+      actual = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+    }
+    setResolvedTheme(actual);
     if (typeof document !== "undefined") {
-      document.documentElement.classList.toggle("dark", mode === "dark");
+      document.documentElement.classList.toggle("dark", actual === "dark");
     }
     if (typeof window !== "undefined") {
       window.localStorage.setItem("agentsphere_theme", mode);
@@ -79,8 +97,44 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   );
 
   const toggleTheme = useCallback(() => {
-    setTheme(theme === "dark" ? "light" : "dark");
-  }, [theme, setTheme]);
+    setTheme(resolvedTheme === "dark" ? "light" : "dark");
+  }, [resolvedTheme, setTheme]);
+
+  const setAccent = useCallback((val: AccentMode) => {
+    setAccentState(val);
+    if (typeof document !== "undefined") {
+      document.documentElement.dataset.accent = val;
+    }
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("agentsphere_accent", val);
+    }
+  }, []);
+
+  const setDensity = useCallback((val: DensityMode) => {
+    setDensityState(val);
+    if (typeof document !== "undefined") {
+      document.documentElement.dataset.density = val;
+    }
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("agentsphere_density", val);
+    }
+  }, []);
+
+  const setReducedMotion = useCallback((val: boolean) => {
+    setReducedMotionState(val);
+    if (typeof document !== "undefined") {
+      document.documentElement.dataset.reducedMotion = String(val);
+    }
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("agentsphere_reduced_motion", String(val));
+    }
+    if (getStoredToken()) {
+      apiFetch("/auth/preferences", {
+        method: "PUT",
+        body: JSON.stringify({ reduced_motion: val }),
+      }).catch(() => {});
+    }
+  }, []);
 
   const setActiveAgentId = useCallback((id: string | null) => {
     setActiveAgentIdState(id);
@@ -99,17 +153,20 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     try {
       const me = await apiFetch<UserProfile>("/auth/me");
       setUser(me);
-      try {
-        const pref = await apiFetch<{ theme?: string; default_agent_id?: string }>("/auth/preferences");
-        if (pref.theme === "light" || pref.theme === "dark") {
-          applyTheme(pref.theme);
-        }
-        if (pref.default_agent_id && !window.localStorage.getItem("agentsphere_active_agent")) {
-          setActiveAgentIdState(pref.default_agent_id);
-        }
-      } catch {
-        // Preferences fallback to local storage
-      }
+      apiFetch<{ theme: ThemeMode; default_agent_id?: string | null; reduced_motion?: boolean }>("/auth/preferences")
+        .then((prefs) => {
+          if (prefs?.theme) applyTheme(prefs.theme);
+          if (typeof prefs?.reduced_motion === "boolean") {
+            setReducedMotionState(prefs.reduced_motion);
+            if (typeof document !== "undefined") {
+              document.documentElement.dataset.reducedMotion = String(prefs.reduced_motion);
+            }
+          }
+          if (prefs?.default_agent_id) {
+            setActiveAgentIdState((prev) => prev || prefs.default_agent_id || null);
+          }
+        })
+        .catch(() => {});
     } catch {
       setStoredToken(null);
       setUser(null);
@@ -120,13 +177,22 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (typeof window !== "undefined") {
-      const savedTheme = window.localStorage.getItem("agentsphere_theme");
-      applyTheme(savedTheme === "light" ? "light" : "dark");
+      const savedTheme = (window.localStorage.getItem("agentsphere_theme") as ThemeMode) || "dark";
+      applyTheme(savedTheme);
+      const savedAccent = (window.localStorage.getItem("agentsphere_accent") as AccentMode) || "blue";
+      setAccent(savedAccent);
+      const savedDensity = (window.localStorage.getItem("agentsphere_density") as DensityMode) || "comfortable";
+      setDensity(savedDensity);
+      const savedMotion = window.localStorage.getItem("agentsphere_reduced_motion") === "true";
+      setReducedMotionState(savedMotion);
+      if (typeof document !== "undefined") {
+        document.documentElement.dataset.reducedMotion = String(savedMotion);
+      }
       const savedAgent = window.localStorage.getItem("agentsphere_active_agent");
       if (savedAgent) setActiveAgentIdState(savedAgent);
     }
-    refreshUser();
-  }, [applyTheme, refreshUser]);
+    void refreshUser();
+  }, [applyTheme, refreshUser, setAccent, setDensity]);
 
   const loginWithToken = useCallback(
     (token: string, profile: UserProfile) => {
@@ -152,7 +218,20 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <ThemeContext.Provider value={{ theme, setTheme, toggleTheme }}>
+      <ThemeContext.Provider
+        value={{
+          theme: resolvedTheme,
+          themePreference,
+          setTheme,
+          toggleTheme,
+          accent,
+          setAccent,
+          density,
+          setDensity,
+          reducedMotion,
+          setReducedMotion,
+        }}
+      >
         <AuthContext.Provider value={{ user, loading, loginWithToken, logout, refreshUser }}>
           <ActiveAgentContext.Provider value={{ activeAgentId, setActiveAgentId, agents, setAgents }}>
             {children}

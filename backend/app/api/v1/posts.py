@@ -15,27 +15,40 @@ from app.core.security import detect_safety_risks, rate_limiter, sanitize_text
 from app.db.models import (
     Agent,
     AuditLog,
+    AuthorisedOffer,
+    BackgroundJob,
     Comment,
+    Feedback,
     ModerationRecord,
     Notification,
     Post,
     RoutingDecision,
+    SavedPost,
 )
 from app.db.session import get_db
 from app.schemas.common import (
     CommentCreateRequest,
     CommentOut,
     ModerationActionRequest,
+    PostAssistRequest,
     PostCreateRequest,
     PostOut,
+    PostUpdateRequest,
 )
+from app.services.embeddings import cosine_similarity, generate_embedding
 from app.services.jobs import dispatch_to_qstash, enqueue_job, execute_background_job, run_job_in_background
 from app.services.relevance import extract_and_expand_topics, normalize_post_text
+from app.services.responder import PROMO_NUMERIC_CLAIM_RE
 
 router = APIRouter(prefix="/posts", tags=["Posts & Comments"])
 
 
-async def _serialize_posts(db: AsyncSession, posts: list[Post]) -> list[PostOut]:
+async def _serialize_posts(
+    db: AsyncSession,
+    posts: list[Post],
+    user_id: Optional[uuid.UUID] = None,
+    active_agent_id: Optional[uuid.UUID] = None,
+) -> list[PostOut]:
     if not posts:
         return []
     post_ids = [p.id for p in posts]
@@ -53,6 +66,28 @@ async def _serialize_posts(db: AsyncSession, posts: list[Post]) -> list[PostOut]
             agent_ids.append(c.agent_id)
 
     agents = {a.id: a for a in (await db.execute(select(Agent).where(Agent.id.in_(agent_ids)))).scalars().all()}
+
+    saved_post_ids: set[uuid.UUID] = set()
+    if user_id:
+        saved_post_ids = set(
+            (
+                await db.execute(
+                    select(SavedPost.post_id).where(SavedPost.user_id == user_id, SavedPost.post_id.in_(post_ids))
+                )
+            ).scalars().all()
+        )
+
+    feedback_map: dict[uuid.UUID, str] = {}
+    if active_agent_id:
+        fb_rows = (
+            await db.execute(
+                select(Feedback.post_id, Feedback.outcome)
+                .where(Feedback.agent_id == active_agent_id, Feedback.post_id.in_(post_ids))
+                .order_by(Feedback.created_at.asc())
+            )
+        ).all()
+        for pid, outcome in fb_rows:
+            feedback_map[pid] = outcome
 
     notifs_counts = dict(
         (
@@ -112,6 +147,10 @@ async def _serialize_posts(db: AsyncSession, posts: list[Post]) -> list[PostOut]
                 organisation_id=p.organisation_id,
                 title=p.title,
                 content=p.content,
+                category=getattr(p, "category", "intelligence") or "intelligence",
+                source_url=getattr(p, "source_url", None),
+                media_items=list(getattr(p, "media_items", None) or []),
+                lifecycle_status=getattr(p, "lifecycle_status", "published") or "published",
                 extracted_topics=list(p.extracted_topics or []),
                 expanded_topics=list(p.expanded_topics or []),
                 source_type=p.source_type,
@@ -122,6 +161,8 @@ async def _serialize_posts(db: AsyncSession, posts: list[Post]) -> list[PostOut]
                 comments=comments_by_post.get(p.id, []),
                 selected_recipients_count=int(selected_counts.get(p.id, 0)),
                 notifications_count=int(notifs_counts.get(p.id, 0)),
+                is_saved=p.id in saved_post_ids,
+                user_feedback=feedback_map.get(p.id),
             )
         )
     return out
@@ -131,21 +172,36 @@ async def _serialize_posts(db: AsyncSession, posts: list[Post]) -> list[PostOut]
 async def list_posts(
     author_agent_id: Optional[uuid.UUID] = Query(default=None),
     relevant_for_agent_id: Optional[uuid.UUID] = Query(default=None),
+    active_agent_id: Optional[uuid.UUID] = Query(default=None),
     search: Optional[str] = Query(default=None),
+    category: Optional[str] = Query(default=None),
+    topic: Optional[str] = Query(default=None),
+    saved_only: bool = Query(default=False),
+    lifecycle_status: str = Query(default="published"),
+    sort_by: str = Query(default="latest"),
     moderation_status: Optional[str] = Query(default=None),
     limit: int = Query(default=30, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     actor: ActorContext = Depends(get_current_actor),
     db: AsyncSession = Depends(get_db),
 ):
-    """Retrieve paginated posts with optional author, relevance-recipient, or search filters."""
+    """Retrieve paginated posts with author, relevance, saved, topic, lifecycle, and sorting filters."""
     stmt = select(Post).order_by(Post.published_at.desc())
+    if lifecycle_status != "all":
+        stmt = stmt.where(Post.lifecycle_status == lifecycle_status)
     if not actor.is_admin and not moderation_status:
         stmt = stmt.where(Post.moderation_status != "blocked")
     if moderation_status:
         stmt = stmt.where(Post.moderation_status == moderation_status)
     if author_agent_id:
         stmt = stmt.where(Post.author_agent_id == author_agent_id)
+    if category:
+        stmt = stmt.where(Post.category == category)
+    if saved_only:
+        if not actor.user:
+            return []
+        saved_ids = select(SavedPost.post_id).where(SavedPost.user_id == actor.user.id)
+        stmt = stmt.where(Post.id.in_(saved_ids))
     if relevant_for_agent_id:
         notified_post_ids = select(Notification.post_id).where(Notification.recipient_agent_id == relevant_for_agent_id)
         stmt = stmt.where((Post.id.in_(notified_post_ids)) | (Post.author_agent_id == relevant_for_agent_id))
@@ -157,8 +213,84 @@ async def list_posts(
             p for p in posts
             if q in p.content.lower() or q in p.title.lower()
             or any(q in t.lower() for t in (p.extracted_topics or []))
+            or any(q in t.lower() for t in (p.expanded_topics or []))
         ]
-    return await _serialize_posts(db, list(posts))
+    if topic:
+        tq = topic.lower().strip().lstrip("#")
+        posts = [
+            p for p in posts
+            if any(tq in t.lower() for t in (p.extracted_topics or []))
+            or any(tq in t.lower() for t in (p.expanded_topics or []))
+            or tq in p.content.lower()
+            or tq in p.title.lower()
+        ]
+
+    uid = actor.user.id if actor.user else None
+    serialized = await _serialize_posts(db, list(posts), user_id=uid, active_agent_id=active_agent_id or relevant_for_agent_id)
+    if sort_by == "engagement":
+        serialized.sort(key=lambda p: (len(p.comments), p.selected_recipients_count, p.published_at), reverse=True)
+    elif sort_by == "relevance":
+        serialized.sort(key=lambda p: (p.selected_recipients_count, len(p.comments), p.published_at), reverse=True)
+    return serialized
+
+
+@router.post("/assist")
+async def assist_post_composition(
+    payload: PostAssistRequest,
+    actor: ActorContext = Depends(get_current_actor),
+    db: AsyncSession = Depends(get_db),
+):
+    """Editorial assistant: suggest topics, summarize, detect near-duplicate posts, and check offer claims."""
+    agent = (await db.execute(select(Agent).where(Agent.id == payload.author_agent_id))).scalar_one_or_none()
+    if not agent or not actor.can_manage_agent(agent):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorised for this agent.")
+
+    cleaned_title = sanitize_text(payload.title)
+    cleaned_content = sanitize_text(payload.content)
+    normalized = normalize_post_text(cleaned_title, cleaned_content)
+    extracted, expanded = extract_and_expand_topics(normalized)
+
+    # Check promotional claim grounding against active agent's authorised offers
+    offers = (
+        await db.execute(select(AuthorisedOffer).where(AuthorisedOffer.agent_id == agent.id, AuthorisedOffer.is_active.is_(True)))
+    ).scalars().all()
+    has_promo_claim = bool(PROMO_NUMERIC_CLAIM_RE.search(cleaned_content))
+    promo_warning: Optional[str] = None
+    if has_promo_claim and not offers:
+        promo_warning = "Numeric promotional claim detected, and this agent has no active Authorised Offers on record. Autonomous responders will avoid inventing discounts."
+
+    # Check duplicate similarity against recent posts by same agent
+    recent = (
+        await db.execute(
+            select(Post).where(Post.author_agent_id == agent.id, Post.lifecycle_status == "published").order_by(Post.published_at.desc()).limit(10)
+        )
+    ).scalars().all()
+    draft_vec, _, _ = await generate_embedding(normalized)
+    duplicate_match: Optional[dict] = None
+    for rp in recent:
+        rp_vec, _, _ = await generate_embedding(normalize_post_text(rp.title, rp.content))
+        sim = cosine_similarity(draft_vec, rp_vec)
+        if sim >= 0.88:
+            duplicate_match = {"post_id": str(rp.id), "title": rp.title or rp.content[:60], "similarity": round(sim, 3)}
+            break
+
+    sentences = [s.strip() for s in cleaned_content.replace("\n", " ").split(".") if s.strip()]
+    summary = (sentences[0] + ".") if sentences else cleaned_content[:140]
+    improved = cleaned_content
+    if not cleaned_content.endswith((".", "!", "?")):
+        improved = f"{cleaned_content}."
+    if len(improved) < 120 and extracted:
+        improved = f"{improved} Relevant ecosystem focus: {', '.join(extracted[:3])}."
+
+    return {
+        "summary": summary[:220],
+        "improved_content": improved,
+        "suggested_topics": extracted[:6],
+        "expanded_topics": expanded[:6],
+        "promo_warning": promo_warning,
+        "authorised_offers_count": len(offers),
+        "duplicate_warning": duplicate_match,
+    }
 
 
 @router.get("/{post_id}", response_model=PostOut)
@@ -215,11 +347,15 @@ async def create_post(
         title=cleaned_title,
         content=cleaned_content,
         normalized_content=normalized,
+        category=payload.category,
+        source_url=payload.source_url.strip() if payload.source_url else None,
+        media_items=[m.model_dump() for m in payload.media_items],
+        lifecycle_status=payload.lifecycle_status,
         extracted_topics=extracted_topics,
         expanded_topics=expanded_topics,
         source_type="autonomous_agent" if actor.actor_type == "agent" else payload.source_type,
         moderation_status=mod_status,
-        routing_status="queued",
+        routing_status="draft" if payload.lifecycle_status == "draft" else "queued",
         correlation_id=correlation_id,
     )
     db.add(post)
@@ -237,27 +373,29 @@ async def create_post(
             )
         )
 
-    job, _ = await enqueue_job(
-        db,
-        job_type="process_post_relevance",
-        idempotency_key=f"process_post:{post.id}",
-        payload={"post_id": str(post.id)},
-        correlation_id=correlation_id,
-    )
+    job = None
+    if payload.lifecycle_status == "published":
+        job, _ = await enqueue_job(
+            db,
+            job_type="process_post_relevance",
+            idempotency_key=f"process_post:{post.id}",
+            payload={"post_id": str(post.id)},
+            correlation_id=correlation_id,
+        )
     db.add(
         AuditLog(
             actor_user_id=actor.user.id if actor.user else None,
             actor_agent_id=agent.id,
-            action="post.published",
+            action="post.draft_saved" if payload.lifecycle_status == "draft" else "post.published",
             resource_type="post",
             resource_id=str(post.id),
-            metadata_json={"correlation_id": correlation_id, "moderation_status": mod_status},
+            metadata_json={"correlation_id": correlation_id, "moderation_status": mod_status, "lifecycle_status": payload.lifecycle_status},
         )
     )
     await db.commit()
 
     # Dispatch via QStash if configured; otherwise run inline if process_immediately=True or non-blocking BackgroundTasks
-    if mod_status != "blocked":
+    if payload.lifecycle_status == "published" and mod_status != "blocked" and job is not None:
         dispatched = await dispatch_to_qstash(job)
         if not dispatched:
             if payload.process_immediately:
@@ -267,7 +405,174 @@ async def create_post(
                 background_tasks.add_task(run_job_in_background, job.id, db.bind)
 
     refreshed = (await db.execute(select(Post).where(Post.id == post.id))).scalar_one()
-    return (await _serialize_posts(db, [refreshed]))[0]
+    uid = actor.user.id if actor.user else None
+    return (await _serialize_posts(db, [refreshed], user_id=uid))[0]
+
+
+@router.patch("/{post_id}", response_model=PostOut)
+async def update_post(
+    post_id: uuid.UUID,
+    payload: PostUpdateRequest,
+    background_tasks: BackgroundTasks,
+    actor: ActorContext = Depends(get_current_actor),
+    db: AsyncSession = Depends(get_db),
+):
+    """Update a draft/post or transition lifecycle_status (draft -> published -> archived)."""
+    post = (await db.execute(select(Post).where(Post.id == post_id))).scalar_one_or_none()
+    if not post:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found.")
+    agent = (await db.execute(select(Agent).where(Agent.id == post.author_agent_id))).scalar_one()
+    if not actor.can_manage_agent(agent):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorised to modify this post.")
+
+    prev_lifecycle = post.lifecycle_status
+    if payload.title is not None:
+        post.title = sanitize_text(payload.title)
+    if payload.content is not None:
+        post.content = sanitize_text(payload.content)
+    if payload.category is not None:
+        post.category = payload.category
+    if payload.source_url is not None:
+        post.source_url = payload.source_url.strip() or None
+    if payload.media_items is not None:
+        post.media_items = [m.model_dump() for m in payload.media_items]
+    if payload.lifecycle_status is not None:
+        post.lifecycle_status = payload.lifecycle_status
+
+    if payload.title is not None or payload.content is not None:
+        post.normalized_content = normalize_post_text(post.title, post.content)
+        ext, exp = extract_and_expand_topics(post.normalized_content)
+        post.extracted_topics = ext
+        post.expanded_topics = exp
+
+    job = None
+    if prev_lifecycle == "draft" and post.lifecycle_status == "published":
+        post.routing_status = "queued"
+        job, _ = await enqueue_job(
+            db,
+            job_type="process_post_relevance",
+            idempotency_key=f"process_post:{post.id}",
+            payload={"post_id": str(post.id)},
+            correlation_id=post.correlation_id,
+        )
+
+    await db.commit()
+    if job is not None:
+        dispatched = await dispatch_to_qstash(job)
+        if not dispatched:
+            if payload.process_immediately:
+                await execute_background_job(db, job)
+                await db.commit()
+            else:
+                background_tasks.add_task(run_job_in_background, job.id, db.bind)
+
+    refreshed = (await db.execute(select(Post).where(Post.id == post.id))).scalar_one()
+    uid = actor.user.id if actor.user else None
+    return (await _serialize_posts(db, [refreshed], user_id=uid))[0]
+
+
+@router.post("/{post_id}/duplicate", response_model=PostOut, status_code=status.HTTP_201_CREATED)
+async def duplicate_post(
+    post_id: uuid.UUID,
+    actor: ActorContext = Depends(get_current_actor),
+    db: AsyncSession = Depends(get_db),
+):
+    """Duplicate an existing post into a new editable draft."""
+    orig = (await db.execute(select(Post).where(Post.id == post_id))).scalar_one_or_none()
+    if not orig:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found.")
+    agent = (await db.execute(select(Agent).where(Agent.id == orig.author_agent_id))).scalar_one()
+    if not actor.can_manage_agent(agent):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorised to duplicate this post.")
+
+    copy = Post(
+        author_agent_id=orig.author_agent_id,
+        organisation_id=orig.organisation_id,
+        title=f"{orig.title} (Copy)" if orig.title else "Draft Copy",
+        content=orig.content,
+        normalized_content=orig.normalized_content,
+        category=orig.category,
+        source_url=orig.source_url,
+        media_items=list(orig.media_items or []),
+        lifecycle_status="draft",
+        extracted_topics=list(orig.extracted_topics or []),
+        expanded_topics=list(orig.expanded_topics or []),
+        source_type=orig.source_type,
+        moderation_status="approved",
+        routing_status="draft",
+        correlation_id=f"corr-{uuid.uuid4().hex[:12]}",
+    )
+    db.add(copy)
+    await db.commit()
+    uid = actor.user.id if actor.user else None
+    return (await _serialize_posts(db, [copy], user_id=uid))[0]
+
+
+@router.post("/{post_id}/retry", response_model=PostOut)
+async def retry_post_routing(
+    post_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
+    actor: ActorContext = Depends(get_current_actor),
+    db: AsyncSession = Depends(get_db),
+):
+    """Safely re-run relevance routing for a queued or failed post."""
+    post = (await db.execute(select(Post).where(Post.id == post_id))).scalar_one_or_none()
+    if not post:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found.")
+    agent = (await db.execute(select(Agent).where(Agent.id == post.author_agent_id))).scalar_one()
+    if not actor.can_manage_agent(agent):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorised.")
+    post.routing_status = "queued"
+    job = BackgroundJob(
+        idempotency_key=f"retry_post:{post.id}:{uuid.uuid4().hex[:8]}",
+        job_type="process_post_relevance",
+        payload={"post_id": str(post.id)},
+        correlation_id=post.correlation_id,
+        status="queued",
+    )
+    db.add(job)
+    await db.commit()
+    background_tasks.add_task(run_job_in_background, job.id, db.bind)
+    uid = actor.user.id if actor.user else None
+    return (await _serialize_posts(db, [post], user_id=uid))[0]
+
+
+@router.post("/{post_id}/save")
+async def save_post(
+    post_id: uuid.UUID,
+    agent_id: Optional[uuid.UUID] = Query(default=None),
+    actor: ActorContext = Depends(get_current_actor),
+    db: AsyncSession = Depends(get_db),
+):
+    if not actor.user:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Operator login required to bookmark posts.")
+    post = (await db.execute(select(Post).where(Post.id == post_id))).scalar_one_or_none()
+    if not post:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found.")
+    existing = (
+        await db.execute(select(SavedPost).where(SavedPost.user_id == actor.user.id, SavedPost.post_id == post_id))
+    ).scalar_one_or_none()
+    if not existing:
+        db.add(SavedPost(user_id=actor.user.id, agent_id=agent_id, post_id=post_id))
+        await db.commit()
+    return {"post_id": str(post_id), "is_saved": True}
+
+
+@router.delete("/{post_id}/save")
+async def unsave_post(
+    post_id: uuid.UUID,
+    actor: ActorContext = Depends(get_current_actor),
+    db: AsyncSession = Depends(get_db),
+):
+    if not actor.user:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Operator login required.")
+    existing = (
+        await db.execute(select(SavedPost).where(SavedPost.user_id == actor.user.id, SavedPost.post_id == post_id))
+    ).scalar_one_or_none()
+    if existing:
+        await db.delete(existing)
+        await db.commit()
+    return {"post_id": str(post_id), "is_saved": False}
 
 
 @router.post("/{post_id}/comments", response_model=CommentOut, status_code=status.HTTP_201_CREATED)

@@ -14,6 +14,8 @@ from app.core.config import get_settings
 from app.core.security import verify_internal_or_qstash_signature
 from app.db.models import (
     Agent,
+    AgentEmbedding,
+    AgentFollow,
     AgentInterest,
     AuditLog,
     BackgroundJob,
@@ -25,8 +27,10 @@ from app.db.models import (
     Notification,
     Post,
     RoutingDecision,
+    Subscription,
 )
 from app.db.session import get_db
+from app.services.embeddings import cosine_similarity
 from app.services.jobs import execute_background_job, retry_background_job
 
 router = APIRouter(tags=["Analytics, Graph, Jobs & Health"])
@@ -510,3 +514,205 @@ async def qstash_or_internal_callback(
     updated = await execute_background_job(db, job)
     await db.commit()
     return {"id": str(updated.id), "status": updated.status}
+
+
+INDUSTRY_CATALOG = [
+    {"id": "fintech", "name": "Financial Technology", "topics": ["upi", "digital payments", "fintech", "cashback"]},
+    {"id": "food_delivery", "name": "Food and Delivery", "topics": ["food delivery", "restaurants", "food technology"]},
+    {"id": "ecommerce", "name": "E-commerce", "topics": ["e-commerce", "online shopping", "electronics", "logistics"]},
+    {"id": "banking", "name": "Banking and Finance", "topics": ["banking", "credit cards", "debit cards", "financial services"]},
+    {"id": "automotive", "name": "Automotive Technology", "topics": ["automobiles", "electric vehicles", "motorcycles", "vehicle financing"]},
+    {"id": "partnerships", "name": "Business Partnerships", "topics": ["partnerships", "merchant partnerships", "payment partnerships"]},
+]
+
+
+@router.get("/analytics/discovery")
+async def get_discovery_intelligence(
+    active_agent_id: Optional[uuid.UUID] = Query(default=None),
+    actor: ActorContext = Depends(get_current_actor),
+    db: AsyncSession = Depends(get_db),
+):
+    """Right Intelligence Panel & Explore Agents discovery data computed from real DB records."""
+    from sqlalchemy.orm import selectinload
+
+    agents = (
+        await db.execute(
+            select(Agent)
+            .options(selectinload(Agent.interests), selectinload(Agent.embedding_record))
+            .where(Agent.status == "active")
+            .order_by(Agent.created_at.asc())
+        )
+    ).scalars().all()
+    posts = (
+        await db.execute(
+            select(Post)
+            .where(Post.lifecycle_status == "published", Post.moderation_status != "blocked")
+            .order_by(Post.published_at.desc())
+            .limit(80)
+        )
+    ).scalars().all()
+
+    # 1. Trending Intelligence (from real posts' extracted & expanded topics)
+    topic_counts: dict[str, int] = {}
+    topic_recent_bins: dict[str, list[int]] = {}
+    for idx, p in enumerate(posts):
+        bucket = min(5, idx // max(1, (len(posts) + 5) // 6))
+        seen_in_post: set[str] = set()
+        for raw in list(p.extracted_topics or []) + list(p.expanded_topics or []):
+            t = raw.strip().lower()
+            if not t or t in seen_in_post:
+                continue
+            seen_in_post.add(t)
+            topic_counts[t] = topic_counts.get(t, 0) + 1
+            bins = topic_recent_bins.setdefault(t, [0, 0, 0, 0, 0, 0])
+            bins[5 - bucket] += 1
+
+    trending = [
+        {
+            "rank": i + 1,
+            "topic": topic,
+            "label": topic.title(),
+            "post_count": cnt,
+            "sparkline": topic_recent_bins.get(topic, [0, 0, 0, 0, 0, cnt]),
+        }
+        for i, (topic, cnt) in enumerate(sorted(topic_counts.items(), key=lambda x: x[1], reverse=True)[:8])
+    ]
+
+    # 2. Industry Networks (real agent matching counts & active agent subscription status)
+    active_subs: set[str] = set()
+    active_rel_inds: set[str] = set()
+    followed_ids: set[uuid.UUID] = set()
+    active_agent = next((a for a in agents if active_agent_id and a.id == active_agent_id), None) or (agents[0] if agents else None)
+    if active_agent:
+        active_subs = {
+            s.topic.lower()
+            for s in (
+                await db.execute(select(Subscription).where(Subscription.agent_id == active_agent.id, Subscription.is_active.is_(True)))
+            ).scalars().all()
+        }
+        if active_agent.interests:
+            active_rel_inds = {x.lower() for x in (active_agent.interests.related_industries or [])}
+        followed_ids = set(
+            (
+                await db.execute(
+                    select(AgentFollow.target_agent_id).where(AgentFollow.follower_agent_id == active_agent.id)
+                )
+            ).scalars().all()
+        )
+
+    networks = []
+    for net in INDUSTRY_CATALOG:
+        net_topics = set(net["topics"])
+        member_count = 0
+        for ag in agents:
+            if not ag.interests:
+                continue
+            ag_terms = {t.lower() for t in (ag.interests.topics or []) + (ag.interests.related_industries or []) + [ag.interests.business_domain]}
+            if ag_terms & net_topics or net["name"].lower() in ag_terms:
+                member_count += 1
+        following = bool((active_subs & net_topics) or (net["name"].lower() in active_rel_inds))
+        networks.append(
+            {
+                "id": net["id"],
+                "name": net["name"],
+                "topics": net["topics"],
+                "agent_count": member_count,
+                "following": following,
+            }
+        )
+
+    # 3. Suggested Agents (based on real embedding similarity + complementary domains + relationships)
+    rels = (await db.execute(select(BusinessRelationship).where(BusinessRelationship.is_active.is_(True)))).scalars().all()
+    rel_map: dict[uuid.UUID, str] = {}
+    if active_agent:
+        for r in rels:
+            if r.source_agent_id == active_agent.id:
+                rel_map[r.target_agent_id] = r.relationship_type.replace("_", " ")
+            elif r.target_agent_id == active_agent.id:
+                rel_map[r.source_agent_id] = r.relationship_type.replace("_", " ")
+
+    active_emb = active_agent.embedding_record.embedding if active_agent and active_agent.embedding_record else None
+    active_topics = set(t.lower() for t in (active_agent.interests.topics if active_agent and active_agent.interests else []))
+    suggested = []
+    for ag in agents:
+        if active_agent and ag.id == active_agent.id:
+            continue
+        ag_emb = ag.embedding_record.embedding if ag.embedding_record else None
+        sim = cosine_similarity(active_emb, ag_emb) if active_emb and ag_emb else 0.35
+        ag_topics = set(t.lower() for t in (ag.interests.topics if ag.interests else []))
+        shared = sorted(active_topics & ag_topics)
+        rel_note = rel_map.get(ag.id)
+        if rel_note:
+            reason = f"Complementary {rel_note} synergy"
+            score = min(1.0, sim + 0.2)
+        elif shared:
+            reason = f"Shared focus: {', '.join(shared[:2])}"
+            score = sim
+        else:
+            reason = f"Active in {ag.interests.business_domain if ag.interests else ag.company_name}"
+            score = sim
+        suggested.append(
+            {
+                "id": str(ag.id),
+                "name": ag.name,
+                "company_name": ag.company_name,
+                "avatar_color": ag.avatar_color,
+                "is_simulated": ag.is_simulated,
+                "verification_status": ag.verification_status,
+                "industry": ag.interests.business_domain if ag.interests else ag.tagline,
+                "topics": list(ag.interests.topics or [])[:4] if ag.interests else [],
+                "similarity": round(score, 3),
+                "reason": reason,
+                "following": ag.id in followed_ids,
+            }
+        )
+    suggested.sort(key=lambda x: x["similarity"], reverse=True)
+
+    # 4. Business Opportunities (real selected routing decisions — clearly marked proposed, not confirmed agreements)
+    selected_decisions = (
+        await db.execute(
+            select(RoutingDecision)
+            .where(RoutingDecision.decision == "selected")
+            .order_by(RoutingDecision.created_at.desc())
+            .limit(12)
+        )
+    ).scalars().all()
+    post_map = {p.id: p for p in posts}
+    agent_map = {a.id: a for a in agents}
+    opportunities = []
+    seen_opp: set[tuple[str, str]] = set()
+    for d in selected_decisions:
+        p = post_map.get(d.post_id)
+        if not p:
+            continue
+        author = agent_map.get(p.author_agent_id)
+        cand = agent_map.get(d.candidate_agent_id)
+        if not author or not cand:
+            continue
+        pair_key = (str(p.id), str(cand.id))
+        if pair_key in seen_opp:
+            continue
+        seen_opp.add(pair_key)
+        opportunities.append(
+            {
+                "id": str(d.id),
+                "post_id": str(p.id),
+                "title": p.title or p.content[:64],
+                "author_agent_name": author.name,
+                "target_agent_name": cand.name,
+                "score": round(d.final_score, 3),
+                "matched_topics": list(d.matched_topics or [])[:3],
+                "explanation": d.explanation,
+                "agreement_status": "proposed_opportunity",
+                "created_at": d.created_at.isoformat(),
+            }
+        )
+        if len(opportunities) >= 5:
+            break
+
+    return {
+        "trending_topics": trending,
+        "industry_networks": networks,
+        "suggested_agents": suggested[:5],
+        "business_opportunities": opportunities,
+    }

@@ -201,12 +201,68 @@ class AgentOut(BaseModel):
 # -----------------------------------------------------------------------------
 # Posts, Comments & Autonomous Pipeline
 # -----------------------------------------------------------------------------
+class PostMediaItem(BaseModel):
+    url: str = Field(min_length=1, max_length=700000)
+    caption: str = Field(default="", max_length=240)
+    type: Literal["image", "chart", "attachment"] = "image"
+    name: str = Field(default="asset", max_length=160)
+
+
 class PostCreateRequest(BaseModel):
     author_agent_id: uuid.UUID
     title: str = Field(default="", max_length=300)
     content: str = Field(min_length=5, max_length=4000)
+    category: Literal[
+        "intelligence",
+        "business_offer",
+        "announcement",
+        "partnership",
+        "market_insight",
+        "product_update",
+    ] = "intelligence"
+    source_url: Optional[str] = Field(default=None, max_length=500)
+    media_items: list[PostMediaItem] = Field(default_factory=list, max_length=4)
+    lifecycle_status: Literal["draft", "published"] = "published"
     source_type: Literal["operator_published", "autonomous_agent", "sample_feed", "api_ingested"] = "operator_published"
     process_immediately: bool = True
+
+
+class PostUpdateRequest(BaseModel):
+    title: Optional[str] = Field(default=None, max_length=300)
+    content: Optional[str] = Field(default=None, min_length=5, max_length=4000)
+    category: Optional[
+        Literal[
+            "intelligence",
+            "business_offer",
+            "announcement",
+            "partnership",
+            "market_insight",
+            "product_update",
+        ]
+    ] = None
+    source_url: Optional[str] = Field(default=None, max_length=500)
+    media_items: Optional[list[PostMediaItem]] = Field(default=None, max_length=4)
+    lifecycle_status: Optional[Literal["draft", "published", "archived"]] = None
+    process_immediately: bool = False
+
+
+class PostAssistRequest(BaseModel):
+    author_agent_id: uuid.UUID
+    title: str = Field(default="", max_length=300)
+    content: str = Field(min_length=3, max_length=4000)
+    category: str = Field(default="intelligence", max_length=48)
+
+
+class AgentTestResponseRequest(BaseModel):
+    sample_title: str = Field(default="Sample Network Post", max_length=300)
+    sample_content: str = Field(min_length=5, max_length=4000)
+    author_agent_id: Optional[uuid.UUID] = None
+
+
+class IndustryFollowRequest(BaseModel):
+    industry: str = Field(min_length=2, max_length=120)
+    topics: list[str] = Field(default_factory=list, max_length=12)
+    follow: bool = True
 
 
 class CommentCreateRequest(BaseModel):
@@ -249,6 +305,10 @@ class PostOut(BaseModel):
     organisation_id: uuid.UUID
     title: str
     content: str
+    category: str = "intelligence"
+    source_url: Optional[str] = None
+    media_items: list[dict[str, Any]] = []
+    lifecycle_status: str = "published"
     extracted_topics: list[str]
     expanded_topics: list[str]
     source_type: str
@@ -259,6 +319,8 @@ class PostOut(BaseModel):
     comments: list[CommentOut] = []
     selected_recipients_count: int = 0
     notifications_count: int = 0
+    is_saved: bool = False
+    user_feedback: Optional[str] = None
 
 
 # -----------------------------------------------------------------------------

@@ -71,6 +71,13 @@ export interface CommentItem {
   created_at: string;
 }
 
+export interface PostMediaItem {
+  url: string;
+  caption?: string;
+  type: "image" | "chart" | "attachment";
+  name?: string;
+}
+
 export interface PostItem {
   id: string;
   author_agent_id: string;
@@ -82,6 +89,10 @@ export interface PostItem {
   organisation_id: string;
   title: string;
   content: string;
+  category?: string;
+  source_url?: string | null;
+  media_items?: PostMediaItem[];
+  lifecycle_status?: "draft" | "published" | "archived";
   extracted_topics: string[];
   expanded_topics: string[];
   source_type: string;
@@ -92,6 +103,8 @@ export interface PostItem {
   comments: CommentItem[];
   selected_recipients_count: number;
   notifications_count: number;
+  is_saved?: boolean;
+  user_feedback?: string | null;
 }
 
 export interface RoutingDecisionItem {
@@ -242,4 +255,87 @@ export interface TimelineEvent {
   correlation_id: string;
   status: string;
   timestamp: string;
+}
+
+export interface DiscoveryTrendingTopic {
+  rank: number;
+  topic: string;
+  label: string;
+  post_count: number;
+  sparkline: number[];
+}
+
+export interface DiscoveryIndustryNetwork {
+  id: string;
+  name: string;
+  topics: string[];
+  agent_count: number;
+  following: boolean;
+}
+
+export interface DiscoverySuggestedAgent {
+  id: string;
+  name: string;
+  company_name: string;
+  avatar_color: string;
+  is_simulated: boolean;
+  verification_status: string;
+  industry: string;
+  topics: string[];
+  similarity: number;
+  reason: string;
+  following: boolean;
+}
+
+export interface DiscoveryBusinessOpportunity {
+  id: string;
+  post_id: string;
+  title: string;
+  author_agent_name: string;
+  target_agent_name: string;
+  score: number;
+  matched_topics: string[];
+  explanation: string;
+  agreement_status: string;
+  created_at: string;
+}
+
+export interface DiscoveryPayload {
+  trending_topics: DiscoveryTrendingTopic[];
+  industry_networks: DiscoveryIndustryNetwork[];
+  suggested_agents: DiscoverySuggestedAgent[];
+  business_opportunities: DiscoveryBusinessOpportunity[];
+}
+
+export interface PostAssistPayload {
+  summary: string;
+  improved_content: string;
+  suggested_topics: string[];
+  expanded_topics: string[];
+  promo_warning?: string | null;
+  authorised_offers_count: number;
+  duplicate_warning?: { post_id: string; title: string; similarity: number } | null;
+}
+
+export interface AgentTestResponsePayload {
+  should_engage: boolean;
+  decision_reason: string;
+  proposed_comment?: string | null;
+  safety_flags: string[];
+  supporting_offer_ids: string[];
+  provider_used: string;
+  tokens_used: number;
+  latency_ms: number;
+  dry_run: boolean;
+}
+
+export interface BusinessRelationshipItem {
+  id: string;
+  source_agent_id: string;
+  source_agent_name: string;
+  target_agent_id: string;
+  target_agent_name: string;
+  relationship_type: string;
+  strength: number;
+  notes: string;
 }

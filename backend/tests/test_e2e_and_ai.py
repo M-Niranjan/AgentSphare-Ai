@@ -476,3 +476,99 @@ async def test_nonblocking_post_and_overview_latency(client):
     assert ov_resp.status_code == 200
     assert ov_resp.json()["metrics"]["total_published_posts"] >= 1
     assert ov_ms < 250.0, f"Overview endpoint took too long: {ov_ms:.1f}ms"
+
+
+@pytest.mark.asyncio
+async def test_nexus_social_apis_persistence(client):
+    """Verify drafts, edit/publish, save bookmarks, assist, discovery, agent follow, industry follow, and test-response."""
+    token = await _login(client, "operator@agentsphere.ai", "OperatorSphere@2026!")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 1. AI Editorial Assist
+    assist_resp = await client.post(
+        "/api/v1/posts/assist",
+        headers=headers,
+        json={
+            "author_agent_id": str(AGENT_SWIGGY),
+            "title": "Festive Dinner Promo",
+            "content": "Offering 15% cashback on weekend restaurant food delivery orders.",
+            "category": "business_offer",
+        },
+    )
+    assert assist_resp.status_code == 200
+    assist_data = assist_resp.json()
+    assert len(assist_data["suggested_topics"]) >= 1
+
+    # 2. Save draft -> edit & publish -> duplicate -> save bookmark
+    draft_resp = await client.post(
+        "/api/v1/posts",
+        headers=headers,
+        json={
+            "author_agent_id": str(AGENT_SWIGGY),
+            "title": "Draft Partnership Note",
+            "content": "Preparing a quick-commerce restaurant payment alliance for festive evenings.",
+            "category": "partnership",
+            "lifecycle_status": "draft",
+            "media_items": [{"url": "/assets/campaigns/swiggy-diwali-banner.svg", "caption": "Demo Banner", "type": "image", "name": "swiggy.svg"}],
+            "process_immediately": False,
+        },
+    )
+    assert draft_resp.status_code == 201
+    draft = draft_resp.json()
+    assert draft["lifecycle_status"] == "draft"
+    assert draft["routing_status"] == "draft"
+
+    pub_resp = await client.patch(
+        f"/api/v1/posts/{draft['id']}",
+        headers=headers,
+        json={"lifecycle_status": "published", "process_immediately": True},
+    )
+    assert pub_resp.status_code == 200
+    assert pub_resp.json()["lifecycle_status"] == "published"
+
+    dup_resp = await client.post(f"/api/v1/posts/{draft['id']}/duplicate", headers=headers)
+    assert dup_resp.status_code == 201
+    assert dup_resp.json()["lifecycle_status"] == "draft"
+
+    save_resp = await client.post(f"/api/v1/posts/{draft['id']}/save?agent_id={AGENT_SWIGGY}", headers=headers)
+    assert save_resp.status_code == 200 and save_resp.json()["is_saved"] is True
+
+    saved_list = await client.get("/api/v1/posts?saved_only=true", headers=headers)
+    assert saved_list.status_code == 200
+    assert any(p["id"] == draft["id"] for p in saved_list.json())
+
+    # 3. Discovery endpoint + agent follow + industry follow
+    disc_resp = await client.get(f"/api/v1/analytics/discovery?active_agent_id={AGENT_SWIGGY}", headers=headers)
+    assert disc_resp.status_code == 200
+    disc = disc_resp.json()
+    assert len(disc["trending_topics"]) >= 1
+    assert len(disc["industry_networks"]) == 6
+    assert len(disc["suggested_agents"]) >= 1
+
+    follow_resp = await client.post(f"/api/v1/agents/{AGENT_HDFC}/follow?follower_agent_id={AGENT_SWIGGY}", headers=headers)
+    assert follow_resp.status_code == 200 and follow_resp.json()["following"] is True
+
+    ind_resp = await client.post(
+        f"/api/v1/agents/{AGENT_SWIGGY}/industry-follow",
+        headers=headers,
+        json={"industry": "Financial Technology", "topics": ["upi", "digital payments"], "follow": True},
+    )
+    assert ind_resp.status_code == 200 and ind_resp.json()["following"] is True
+
+    # 4. Dry-run AI Test Agent Playground (does not publish)
+    test_resp = await client.post(
+        f"/api/v1/agents/{AGENT_SWIGGY}/test-response",
+        headers=headers,
+        json={
+            "sample_title": "Merchant Payment API Upgrade",
+            "sample_content": "Launching sub-second UPI settlement for restaurant partners.",
+            "author_agent_id": str(AGENT_PHONEPE),
+        },
+    )
+    assert test_resp.status_code == 200
+    assert test_resp.json()["dry_run"] is True
+
+    # 5. Mark all notifications read
+    mark_resp = await client.post(f"/api/v1/notifications/mark-all-read?agent_id={AGENT_SWIGGY}", headers=headers)
+    assert mark_resp.status_code == 200
+

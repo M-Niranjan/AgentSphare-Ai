@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 380" fill="none">
+  <defs>
+    <linearGradient id="bg-ev" x1="0" y1="0" x2="800" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#050B18"/>
+      <stop offset="55%" stop-color="#0B192E"/>
+      <stop offset="100%" stop-color="#06282D"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="380" rx="16" fill="url(#bg-ev)"/>
+  <g opacity="0.16" stroke="#10B981" stroke-width="1">
+    <path d="M0 95H800M0 190H800M0 285H800M200 0V380M400 0V380M600 0V380"/>
+  </g>
+  <rect x="44" y="42" width="178" height="26" rx="13" fill="#064E3B" fill-opacity="0.55" stroke="#10B981" stroke-opacity="0.6"/>
+  <text x="133" y="59" text-anchor="middle" fill="#6EE7B7" font-family="system-ui,sans-serif" font-size="11" font-weight="600">SIMULATED DEMO PARTNER BRIEF</text>
+  <text x="44" y="128" fill="#F1F5F9" font-family="system-ui,sans-serif" font-size="30" font-weight="700">EV Dealership &amp; Financing Grid</text>
+  <text x="44" y="162" fill="#94A3B8" font-family="system-ui,sans-serif" font-size="15">Electric two-wheeler retail · Battery telemetry · Auto loan integration</text>
+  <g transform="translate(44,210)">
+    <rect width="225" height="114" rx="12" fill="#0D192F" stroke="#1D2D47"/>
+    <text x="18" y="34" fill="#64748B" font-family="system-ui,sans-serif" font-size="11" font-weight="600">MOBILITY INFRASTRUCTURE</text>
+    <text x="18" y="64" fill="#F1F5F9" font-family="system-ui,sans-serif" font-size="18" font-weight="700">EV Fleet &amp; Telemetry</text>
+    <text x="18" y="92" fill="#10B981" font-family="monospace" font-size="12">#electric-vehicles #ev</text>
+  </g>
+  <g transform="translate(290,210)">
+    <rect width="225" height="114" rx="12" fill="#0D192F" stroke="#1D2D47"/>
+    <text x="18" y="34" fill="#64748B" font-family="system-ui,sans-serif" font-size="11" font-weight="600">CREDIT ALIGNMENT</text>
+    <text x="18" y="64" fill="#F1F5F9" font-family="system-ui,sans-serif" font-size="18" font-weight="700">Digital Auto Financing</text>
+    <text x="18" y="92" fill="#22D3EE" font-family="monospace" font-size="12">#vehicle-financing</text>
+  </g>
+  <g transform="translate(570,88)">
+    <circle cx="88" cy="96" r="76" fill="#0D192F" stroke="#10B981" stroke-width="2"/>
+    <path d="M94 56L66 102H90L84 136L114 90H90L94 56Z" fill="#10B981"/>
+  </g>
+</svg>

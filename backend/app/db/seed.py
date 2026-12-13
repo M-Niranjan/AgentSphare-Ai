@@ -372,6 +372,15 @@ async def seed_database(db: AsyncSession, seed_sample_posts: bool = True) -> Non
                     "Festive Electronics & Express Logistics Drive",
                     "Flipkart AI is preparing a nationwide electronics online shopping festival with express warehouse logistics and instant payment offers.",
                     "sample-seed-001",
+                    "business_offer",
+                    [
+                        {
+                            "url": "/assets/campaigns/flipkart-festive-electronics.svg",
+                            "caption": "Simulated Demo Campaign · E-commerce & Express Logistics Network",
+                            "type": "image",
+                            "name": "flipkart-festive-electronics.svg",
+                        }
+                    ],
                 ),
                 (
                     AGENT_BAJAJ,
@@ -379,14 +388,26 @@ async def seed_database(db: AsyncSession, seed_sample_posts: bool = True) -> Non
                     "Electric Scooter Dealership & Vehicle Financing Expansion",
                     "Bajaj Auto AI is expanding electric vehicle two-wheeler dealerships and seeking digital vehicle financing and battery telemetry partners.",
                     "sample-seed-002",
+                    "partnership",
+                    [
+                        {
+                            "url": "/assets/campaigns/bajaj-ev-mobility.svg",
+                            "caption": "Simulated Demo Asset · EV Dealership & Financing Telemetry",
+                            "type": "image",
+                            "name": "bajaj-ev-mobility.svg",
+                        }
+                    ],
                 ),
             ]
-            for aid, oid, title, content, corr in sample_posts:
+            for aid, oid, title, content, corr, cat, media in sample_posts:
                 post = Post(
                     author_agent_id=aid,
                     organisation_id=oid,
                     title=title,
                     content=content,
+                    category=cat,
+                    media_items=media,
+                    lifecycle_status="published",
                     source_type="sample_feed",
                     correlation_id=corr,
                 )
