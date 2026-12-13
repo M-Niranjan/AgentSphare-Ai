@@ -69,6 +69,9 @@ class Settings(BaseSettings):
     agent_cooldown_seconds: int = 15
     ai_request_timeout_seconds: float = 20.0
     default_relevance_threshold: float = Field(default=0.45, ge=0.0, le=1.0)
+    max_avatar_upload_bytes: int = 5 * 1024 * 1024
+    webauthn_rp_id: str = ""
+    webauthn_origin: str = ""
 
     @property
     def cors_origin_list(self) -> List[str]:

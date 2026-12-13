@@ -4,9 +4,126 @@ export interface UserProfile {
   id: string;
   email: string;
   full_name: string;
+  display_name?: string | null;
+  phone?: string | null;
+  organisation_name?: string | null;
+  professional_role?: string | null;
+  bio?: string;
+  city?: string | null;
+  country?: string | null;
+  preferred_language?: string;
+  timezone?: string;
+  avatar_url?: string | null;
   role: UserRole;
+  auth_provider?: "local" | "firebase" | "hybrid";
+  has_local_password?: boolean;
+  totp_enabled?: boolean;
+  recovery_email?: string | null;
+  recovery_email_verified?: boolean;
+  recovery_codes_remaining?: number;
   is_active: boolean;
   organisation_ids: string[];
+  created_at: string;
+}
+
+export type ThemePresetId =
+  | "pearl-platinum"
+  | "midnight-sapphire"
+  | "obsidian-black"
+  | "royal-indigo"
+  | "ocean-depth"
+  | "emerald-forest";
+
+export interface AppearancePrefs {
+  mode: "dark" | "light" | "system";
+  preset: ThemePresetId;
+  accent: string;
+  custom_accent_hex?: string;
+  font_family: "inter" | "geist" | "manrope";
+  font_size: "small" | "default" | "large";
+  density: "compact" | "comfortable" | "spacious";
+  sidebar_mode: "expanded" | "collapsed" | "auto";
+  card_style: "soft" | "bordered" | "minimal";
+  animation_style: "standard" | "fluid" | "minimal" | "off";
+}
+
+export interface NotificationPrefs {
+  categories: {
+    relevant_intelligence: boolean;
+    ai_responses: boolean;
+    business_opportunities: boolean;
+    new_conversations: boolean;
+    agent_activity: boolean;
+    routing_completion: boolean;
+    processing_failures: boolean;
+    system_announcements: boolean;
+    account_activity: boolean;
+  };
+  channels: {
+    in_app: boolean;
+    browser: boolean;
+    sound: boolean;
+  };
+  frequency: "instant";
+  dnd: {
+    enabled: boolean;
+    start: string;
+    end: string;
+    timezone: string;
+    allow_critical_security: boolean;
+  };
+  realtime_toasts?: boolean;
+  sound?: boolean;
+}
+
+export interface AccessibilityPrefs {
+  text_size: "small" | "default" | "large";
+  high_contrast: boolean;
+  reduce_motion: boolean;
+  disable_decorative_animations: boolean;
+  enhanced_focus: boolean;
+  larger_touch_targets: boolean;
+  accessible_charts: boolean;
+  notification_sound: boolean;
+}
+
+export interface PrivacyPrefs {
+  profile_visibility: "network" | "organisation" | "private";
+  email_visibility: "network" | "private";
+  phone_visibility: "network" | "private";
+  activity_visibility: "network" | "private";
+  agent_discoverability: "network" | "private";
+  personal_info_sharing: boolean;
+}
+
+export interface SessionItem {
+  id: string;
+  device_type: string;
+  browser: string;
+  os: string;
+  ip_prefix?: string | null;
+  created_at: string;
+  last_active_at: string;
+  is_current: boolean;
+}
+
+export interface PasskeyItem {
+  id: string;
+  name: string;
+  transports: string[];
+  created_at: string;
+  last_used_at?: string | null;
+}
+
+export interface LoginEventItem {
+  id: string;
+  method: string;
+  status: string;
+  device_type: string;
+  browser: string;
+  os: string;
+  location_hint?: string | null;
+  ip_prefix?: string | null;
   created_at: string;
 }
 

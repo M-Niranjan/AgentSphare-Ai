@@ -22,6 +22,8 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)
+    totp_code: Optional[str] = Field(default=None, max_length=16)
+    recovery_code: Optional[str] = Field(default=None, max_length=32)
 
 
 class FirebaseLoginRequest(BaseModel):
@@ -36,7 +38,23 @@ class UserProfileOut(BaseModel):
     id: uuid.UUID
     email: str
     full_name: str
+    display_name: Optional[str] = None
+    phone: Optional[str] = None
+    organisation_name: Optional[str] = None
+    professional_role: Optional[str] = None
+    bio: str = ""
+    city: Optional[str] = None
+    country: Optional[str] = None
+    preferred_language: str = "en"
+    timezone: str = "UTC"
+    avatar_url: Optional[str] = None
     role: Literal["platform_admin", "agent_operator"]
+    auth_provider: Literal["local", "firebase", "hybrid"] = "local"
+    has_local_password: bool = True
+    totp_enabled: bool = False
+    recovery_email: Optional[str] = None
+    recovery_email_verified: bool = False
+    recovery_codes_remaining: int = 0
     is_active: bool
     organisation_ids: list[uuid.UUID] = []
     created_at: datetime
@@ -48,9 +66,68 @@ class AuthResponse(BaseModel):
     user: UserProfileOut
 
 
+class ProfileUpdateRequest(BaseModel):
+    full_name: str = Field(min_length=2, max_length=160)
+    display_name: Optional[str] = Field(default=None, max_length=120)
+    email: Optional[EmailStr] = None
+    phone: Optional[str] = Field(default=None, max_length=32)
+    organisation_name: Optional[str] = Field(default=None, max_length=200)
+    professional_role: Optional[str] = Field(default=None, max_length=160)
+    bio: Optional[str] = Field(default="", max_length=1000)
+    city: Optional[str] = Field(default=None, max_length=120)
+    country: Optional[str] = Field(default=None, max_length=120)
+    preferred_language: str = Field(default="en", min_length=2, max_length=32)
+    timezone: str = Field(default="UTC", min_length=2, max_length=64)
+    default_agent_id: Optional[uuid.UUID] = None
+    current_password: Optional[str] = Field(default=None, max_length=128)
+
+
 class PasswordChangeRequest(BaseModel):
     current_password: str = Field(min_length=1)
     new_password: str = Field(min_length=8, max_length=128)
+
+
+class MfaVerifyRequest(BaseModel):
+    code: str = Field(min_length=6, max_length=16)
+
+
+class MfaDisableRequest(BaseModel):
+    current_password: Optional[str] = Field(default=None, max_length=128)
+    code: Optional[str] = Field(default=None, max_length=32)
+
+
+class PasskeyRegisterOptionsRequest(BaseModel):
+    name: str = Field(default="Device Passkey", min_length=2, max_length=120)
+
+
+class PasskeyRegisterVerifyRequest(BaseModel):
+    challenge_token: str = Field(min_length=20)
+    name: str = Field(default="Device Passkey", min_length=2, max_length=120)
+    client_data_json: str = Field(min_length=10)
+    attestation_object: str = Field(min_length=10)
+    transports: list[str] = Field(default_factory=list)
+
+
+class PasskeyLoginOptionsRequest(BaseModel):
+    email: Optional[EmailStr] = None
+
+
+class PasskeyLoginVerifyRequest(BaseModel):
+    challenge_token: str = Field(min_length=20)
+    credential_id: str = Field(min_length=8)
+    client_data_json: str = Field(min_length=10)
+    authenticator_data: str = Field(min_length=10)
+    signature: str = Field(min_length=10)
+
+
+class RecoveryEmailUpdateRequest(BaseModel):
+    recovery_email: EmailStr
+    current_password: Optional[str] = Field(default=None, max_length=128)
+
+
+class AccountDeleteRequest(BaseModel):
+    confirmation_phrase: str = Field(min_length=5, max_length=40)
+    current_password: Optional[str] = Field(default=None, max_length=128)
 
 
 class UserPreferencesUpdate(BaseModel):
@@ -59,6 +136,9 @@ class UserPreferencesUpdate(BaseModel):
     reduced_motion: Optional[bool] = None
     default_agent_id: Optional[uuid.UUID] = None
     notification_prefs: Optional[dict[str, Any]] = None
+    appearance_prefs: Optional[dict[str, Any]] = None
+    accessibility_prefs: Optional[dict[str, Any]] = None
+    privacy_prefs: Optional[dict[str, Any]] = None
 
 
 # -----------------------------------------------------------------------------

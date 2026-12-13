@@ -134,7 +134,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { user, loading, logout } = useAuth();
-  const { theme, toggleTheme } = useTheme();
+  const { theme, toggleTheme, appearance } = useTheme();
   const { activeAgentId, setActiveAgentId, setAgents } = useActiveAgent();
 
   const [collapsed, setCollapsed] = useState(false);
@@ -154,11 +154,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const connectivity = useRealtimeSync(Boolean(user));
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
+    if (typeof window === "undefined") return;
+    if (appearance.sidebar_mode === "collapsed") {
+      setCollapsed(true);
+    } else if (appearance.sidebar_mode === "expanded") {
+      setCollapsed(false);
+    } else if (appearance.sidebar_mode === "auto") {
+      setCollapsed(window.innerWidth < 1280);
+    } else {
       const saved = window.localStorage.getItem("agentsphere_sidebar_collapsed");
       if (saved === "true") setCollapsed(true);
     }
-  }, []);
+  }, [appearance.sidebar_mode]);
 
   // Warm-prefetch every sidebar & top-nav route on idle for instant client switching
   useEffect(() => {
@@ -461,8 +468,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       collapsed ? "justify-center px-2" : "justify-between px-2.5"
                     } ${
                       active
-                        ? "text-[var(--text-primary)] bg-[var(--bg-elevated)]"
-                        : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]/65 hover:text-[var(--text-primary)]"
+                        ? "bg-[var(--accent-selected-bg)] text-[var(--accent-selected-fg)]"
+                        : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                     }`}
                   >
                     {active && (
@@ -560,7 +567,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {mobileOpen && (
         <div className="fixed inset-0 z-50 md:hidden flex">
           <div className="fixed inset-0 bg-black/65" onClick={() => setMobileOpen(false)} />
-          <div className="neural-glass-premium page-fade-in relative z-10 w-72 rounded-none rounded-r-xl flex flex-col h-full p-4">
+          <div className="neural-glass-premium page-fade-in relative z-10 w-72 max-w-[85vw] rounded-none rounded-r-xl flex flex-col h-full p-4">
             <div className="flex shrink-0 items-center justify-between pb-3 border-b">
               <div className="flex items-center gap-2">
                 <AgentSphereLogo size={28} />
@@ -620,8 +627,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       }}
                       className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium ${
                         effectivePath === item.href
-                          ? "bg-[var(--bg-elevated)] text-[var(--accent-secondary)]"
-                          : "text-[var(--text-secondary)]"
+                          ? "bg-[var(--accent-selected-bg)] text-[var(--accent-selected-fg)]"
+                          : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
                       }`}
                     >
                       {item.icon}
@@ -649,17 +656,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Main Column: Fixed Top Horizontal Navigation + Independently Scrollable Workspace */}
       <div className="flex flex-1 flex-col min-w-0 min-h-0 h-full overflow-hidden">
-        <header className="shrink-0 z-30 flex h-16 items-center justify-between border-b bg-[var(--bg-nav)] px-4 lg:px-6 gap-3">
-          {/* Left: Mobile Menu + Primary Horizontal Social Navigation */}
+        <header className="shrink-0 z-30 flex h-14 sm:h-16 items-center justify-between border-b bg-[var(--bg-nav)] px-3 sm:px-4 lg:px-6 gap-2 sm:gap-3">
+          {/* Left: Mobile Menu + Brand (Mobile) + Horizontal Social Navigation */}
           <div className="flex items-center gap-2 lg:gap-4 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="md:hidden rounded-lg p-1.5 hover:bg-[var(--bg-hover)]"
+              className="md:hidden inline-flex items-center justify-center rounded-lg border bg-[var(--bg-elevated)] p-2 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] shrink-0"
               aria-label="Open navigation menu"
             >
               <Menu className="h-5 w-5" />
             </button>
+
+            <Link
+              href={isAdminSection ? "/admin" : "/agent"}
+              onClick={() => setPendingHref(isAdminSection ? "/admin" : "/agent")}
+              className="md:hidden flex items-center gap-2 min-w-0"
+            >
+              <AgentSphereLogo size={26} />
+              <span className="font-display text-sm font-semibold tracking-tight truncate">
+                AgentSphere
+              </span>
+            </Link>
 
             <nav aria-label="Top Navigation" className="hidden lg:flex items-center gap-1 h-16">
               {TOP_NAV_ITEMS.map((item) => {
@@ -747,7 +765,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </button>
 
               {notifOpen && (
-                <div className="neural-glass-premium page-fade-in absolute right-0 top-full mt-2 w-80 sm:w-96 p-3.5 z-40">
+                <div className="neural-glass-premium page-fade-in fixed sm:absolute right-2 sm:right-0 left-2 sm:left-auto top-16 sm:top-full sm:mt-2 sm:w-96 p-3.5 z-40">
                   <div className="flex items-center justify-between pb-2.5 border-b">
                     <span className="font-display text-xs font-semibold">
                       Live Notifications ({unreadCount} unread)
@@ -811,7 +829,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </button>
 
             {/* User Profile Dropdown */}
-            <div ref={profileRef} className="relative flex items-center gap-1.5">
+            <div ref={profileRef} className="relative">
               <button
                 type="button"
                 onClick={() => {
@@ -820,11 +838,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 }}
                 className="flex items-center gap-2 rounded-xl border bg-[var(--bg-elevated)] pl-2 pr-2.5 py-1.5 text-xs hover:border-[var(--border-strong)] transition-colors"
               >
-                <div className="h-6 w-6 rounded-lg bg-gradient-to-br from-[#2563EB] to-[#3B82F6] flex items-center justify-center text-[11px] font-bold text-white">
-                  {user.full_name.slice(0, 1).toUpperCase()}
-                </div>
+                {user.avatar_url ? (
+                  <img
+                    src={user.avatar_url}
+                    alt={user.full_name}
+                    className="h-6 w-6 rounded-lg object-cover border border-[var(--border-subtle)]"
+                  />
+                ) : (
+                  <div className="h-6 w-6 rounded-lg nexus-btn-primary flex items-center justify-center text-[11px] font-bold">
+                    {user.full_name.slice(0, 1).toUpperCase()}
+                  </div>
+                )}
                 <div className="hidden sm:block text-left leading-tight">
-                  <span className="block font-medium max-w-[100px] truncate">{user.full_name}</span>
+                  <span className="block font-medium max-w-[100px] truncate">{user.display_name || user.full_name}</span>
                   <span className="block text-[10px] text-[var(--text-muted)]">
                     {user.role === "platform_admin" ? "Admin" : currentAgent?.name || "Operator"}
                   </span>
@@ -832,24 +858,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
               </button>
 
-              <button
-                type="button"
-                onClick={handleSignOut}
-                title="Sign out"
-                aria-label="Sign out"
-                className="rounded-xl border bg-[var(--bg-elevated)] p-2 text-[var(--text-muted)] hover:text-red-400 transition-colors"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-              </button>
-
               {profileOpen && (
                 <div className="neural-glass-premium page-fade-in absolute right-0 top-full mt-2 w-64 p-3 z-40 space-y-2 text-xs">
-                  <div className="pb-2 border-b">
-                    <div className="font-semibold">{user.full_name}</div>
-                    <div className="text-[11px] text-[var(--text-muted)] truncate">{user.email}</div>
-                    <span className="mt-1 inline-block rounded-full bg-[var(--accent-primary)]/15 px-2 py-0.5 text-[10px] font-medium text-[var(--accent-secondary)]">
-                      {user.role === "platform_admin" ? "Platform Admin" : "Agent Operator"}
-                    </span>
+                  <div className="pb-2 border-b flex items-center gap-2.5">
+                    {user.avatar_url ? (
+                      <img
+                        src={user.avatar_url}
+                        alt={user.full_name}
+                        className="h-9 w-9 rounded-xl object-cover border border-[var(--border-subtle)] shrink-0"
+                      />
+                    ) : (
+                      <div className="h-9 w-9 rounded-xl nexus-btn-primary flex items-center justify-center text-xs font-bold shrink-0">
+                        {user.full_name.slice(0, 1).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="font-semibold truncate">{user.full_name}</div>
+                      <div className="text-[11px] text-[var(--text-muted)] truncate">{user.email}</div>
+                      <span className="mt-1 inline-block rounded-full bg-[var(--accent-selected-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent-selected-fg)]">
+                        {user.role === "platform_admin" ? "Platform Admin" : "Agent Operator"}
+                      </span>
+                    </div>
                   </div>
                   <Link
                     href={isAdminSection ? "/admin/settings" : "/agent/settings"}
@@ -884,6 +913,65 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         </main>
+
+        {/* Persistent Android / Mobile Bottom Navigation Bar */}
+        <nav
+          aria-label="Mobile Navigation Bar"
+          className="md:hidden shrink-0 z-30 border-t bg-[var(--bg-nav)] px-1 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]"
+        >
+          <div className="grid grid-cols-5 items-center gap-0.5">
+            {(isAdminSection && user.role === "platform_admin"
+              ? [
+                  { label: "Overview", href: "/admin", icon: <Activity className="h-4 w-4" /> },
+                  { label: "Agents", href: "/admin/agents", icon: <Bot className="h-4 w-4" /> },
+                  { label: "Feed", href: "/admin/feed", icon: <Sparkles className="h-4 w-4" /> },
+                  { label: "Alerts", href: "/admin/notifications", icon: <Bell className="h-4 w-4" />, notif: true },
+                ]
+              : [
+                  { label: "Home", href: "/agent", icon: <Home className="h-4 w-4" /> },
+                  { label: "Explore", href: "/agent/explore", icon: <Globe className="h-4 w-4" /> },
+                  { label: "Post", href: "/agent/create", icon: <FilePlus2 className="h-4 w-4" /> },
+                  { label: "Alerts", href: "/agent/notifications", icon: <Bell className="h-4 w-4" />, notif: true },
+                ]
+            ).map((item) => {
+              const active =
+                item.href === "/agent" || item.href === "/admin"
+                  ? effectivePath === item.href
+                  : effectivePath.startsWith(item.href);
+              return (
+                <Link
+                  key={`mob-${item.href}`}
+                  href={item.href}
+                  onClick={() => setPendingHref(item.href)}
+                  className={`relative flex flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[10px] font-medium transition-colors ${
+                    active
+                      ? "text-[var(--accent-primary)] bg-[var(--accent-selected-bg)]"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <span className="relative">
+                    {item.icon}
+                    {item.notif && unreadCount > 0 && (
+                      <span className="absolute -right-2 -top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--accent-primary)] px-1 text-[9px] font-bold text-white leading-none tabular-nums">
+                        {unreadCount > 9 ? "9+" : unreadCount}
+                      </span>
+                    )}
+                  </span>
+                  <span className="truncate">{item.label}</span>
+                </Link>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className="flex flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              aria-label="Open all navigation sections"
+            >
+              <Menu className="h-4 w-4" />
+              <span>Menu</span>
+            </button>
+          </div>
+        </nav>
       </div>
 
       {paletteMounted && <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />}

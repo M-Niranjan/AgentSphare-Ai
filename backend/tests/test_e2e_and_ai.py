@@ -572,3 +572,175 @@ async def test_nexus_social_apis_persistence(client):
     mark_resp = await client.post(f"/api/v1/notifications/mark-all-read?agent_id={AGENT_SWIGGY}", headers=headers)
     assert mark_resp.status_code == 200
 
+
+@pytest.mark.asyncio
+async def test_settings_profile_avatar_mfa_sessions_privacy_and_deletion(client):
+    """Verify complete Settings & Personalisation Centre backend APIs end-to-end."""
+    import time as pytime
+    from app.core.security import _totp_hotp
+
+    # Register a fresh operator so destructive account deletion doesn't touch seeded demo users
+    reg = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "settings.tester@agentsphere.ai",
+            "password": "InitialPass@2026!",
+            "full_name": "Priya Nair",
+            "organisation_name": "NxtFin Ops",
+        },
+    )
+    assert reg.status_code == 201
+    token1 = reg.json()["access_token"]
+    user_id = reg.json()["user"]["id"]
+    h1 = {"Authorization": f"Bearer {token1}"}
+
+    # 1. Profile edit + unauthorized default agent check + persistence
+    upd = await client.put(
+        "/api/v1/auth/profile",
+        headers=h1,
+        json={
+            "full_name": "Priya Nair-Updated",
+            "display_name": "priya_ops",
+            "organisation_name": "NxtFin Labs",
+            "professional_role": "Principal AI Architect",
+            "bio": "Coordinating payment and commerce agent pipelines.",
+            "city": "Bengaluru",
+            "country": "India",
+            "preferred_language": "en-IN",
+            "timezone": "Asia/Kolkata",
+        },
+    )
+    assert upd.status_code == 200
+    assert upd.json()["display_name"] == "priya_ops"
+    assert upd.json()["city"] == "Bengaluru"
+
+    # Reject unauthorised agent as default_agent_id
+    unauth_agent = await client.put(
+        "/api/v1/auth/profile",
+        headers=h1,
+        json={
+            "full_name": "Priya Nair-Updated",
+            "default_agent_id": str(AGENT_SWIGGY),
+        },
+    )
+    assert unauth_agent.status_code == 403
+
+    # 2. Avatar validation (reject fake binary), valid PNG persistence & serving, then deletion
+    bad_upload = await client.post(
+        "/api/v1/auth/avatar",
+        headers=h1,
+        files={"file": ("bad.png", b"NOT_A_REAL_PNG_BINARY", "image/png")},
+    )
+    assert bad_upload.status_code == 400
+
+    valid_png = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x06\x00\x00\x00\x1f\x15c4\x00\x00\x00\rIDATx\x9cc\xf8\xff\xff?\x03\x00\x08\xfc\x02\xfe"
+        b"\xa7\x9a\xa0\xa0\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    good_upload = await client.post(
+        "/api/v1/auth/avatar",
+        headers=h1,
+        files={"file": ("avatar.png", valid_png, "image/png")},
+    )
+    assert good_upload.status_code == 200
+    avatar_url = good_upload.json()["avatar_url"]
+    assert f"/api/v1/auth/avatar/{user_id}" in avatar_url
+
+    served = await client.get(f"/api/v1/auth/avatar/{user_id}")
+    assert served.status_code == 200 and served.headers["content-type"] == "image/png"
+
+    removed = await client.delete("/api/v1/auth/avatar", headers=h1)
+    assert removed.status_code == 200 and removed.json()["avatar_url"] is None
+
+    # 3. Real RFC 6238 TOTP MFA lifecycle + 428 challenge on login + reauth disable
+    setup = await client.post("/api/v1/auth/mfa/setup", headers=h1)
+    assert setup.status_code == 200
+    secret = setup.json()["secret"]
+    assert setup.json()["otpauth_uri"].startswith("otpauth://totp/")
+
+    bad_mfa = await client.post("/api/v1/auth/mfa/enable", headers=h1, json={"code": "000000"})
+    assert bad_mfa.status_code == 400
+
+    live_code = _totp_hotp(secret, int(pytime.time()) // 30)
+    enable = await client.post("/api/v1/auth/mfa/enable", headers=h1, json={"code": live_code})
+    assert enable.status_code == 200 and enable.json()["totp_enabled"] is True
+    assert len(enable.json()["recovery_codes"]) == 8
+
+    # Login without code -> HTTP 428 challenge
+    challenge = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "settings.tester@agentsphere.ai", "password": "InitialPass@2026!"},
+    )
+    assert challenge.status_code == 428
+
+    # Login with single-use recovery code -> HTTP 200 + second session created
+    rec_code = enable.json()["recovery_codes"][0]
+    login_mfa = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "settings.tester@agentsphere.ai", "password": "InitialPass@2026!", "recovery_code": rec_code},
+    )
+    assert login_mfa.status_code == 200
+    token2 = login_mfa.json()["access_token"]
+    h2 = {"Authorization": f"Bearer {token2}"}
+
+    # 4. Active Sessions & Login History + Revoking session 1 immediately blocks JWT 1
+    sessions_resp = await client.get("/api/v1/auth/sessions", headers=h2)
+    assert sessions_resp.status_code == 200
+    sessions = sessions_resp.json()
+    assert len(sessions) == 2
+    other = [s for s in sessions if not s["is_current"]][0]
+    rev = await client.delete(f"/api/v1/auth/sessions/{other['id']}", headers=h2)
+    assert rev.status_code == 200
+    revoked_me = await client.get("/api/v1/auth/me", headers=h1)
+    assert revoked_me.status_code == 401
+
+    history_resp = await client.get("/api/v1/auth/login-history", headers=h2)
+    assert history_resp.status_code == 200 and len(history_resp.json()) >= 2
+
+    # 5. Notification Test respecting preferences + WebAuthn register options + Privacy enforcement
+    pref_save = await client.put(
+        "/api/v1/auth/preferences",
+        headers=h2,
+        json={
+            "appearance_prefs": {"preset": "ocean-depth", "font_family": "manrope"},
+            "privacy_prefs": {"profile_visibility": "private", "email_visibility": "private"},
+        },
+    )
+    assert pref_save.status_code == 200
+    assert pref_save.json()["appearance_prefs"]["preset"] == "ocean-depth"
+
+    # Admin still allowed, but another operator gets 403 on private profile
+    op_token = await _login(client, "operator@agentsphere.ai", "OperatorSphere@2026!")
+    priv_check = await client.get(
+        f"/api/v1/auth/users/{user_id}/public",
+        headers={"Authorization": f"Bearer {op_token}"},
+    )
+    assert priv_check.status_code == 403
+
+    pk_opts = await client.post("/api/v1/auth/passkeys/register/options", headers=h2, json={"name": "Test Key"})
+    assert pk_opts.status_code == 200 and "challenge" in pk_opts.json()["publicKey"]
+
+    test_notif = await client.post("/api/v1/notifications/test", headers=h2)
+    assert test_notif.status_code == 200 and test_notif.json()["status"] in ("dispatched", "suppressed_by_dnd")
+
+    export_resp = await client.get("/api/v1/auth/export", headers=h2)
+    assert export_resp.status_code == 200 and export_resp.json()["profile"]["email"] == "settings.tester@agentsphere.ai"
+
+    # 6. Account Deletion requires exact confirmation phrase & password reauth
+    bad_del = await client.request(
+        "DELETE",
+        "/api/v1/auth/account",
+        headers=h2,
+        json={"confirmation_phrase": "WRONG PHRASE", "current_password": "InitialPass@2026!"},
+    )
+    assert bad_del.status_code == 400
+    good_del = await client.request(
+        "DELETE",
+        "/api/v1/auth/account",
+        headers=h2,
+        json={"confirmation_phrase": "DELETE ACCOUNT", "current_password": "InitialPass@2026!"},
+    )
+    assert good_del.status_code == 200 and good_del.json()["deleted_user_id"] == user_id
+
+

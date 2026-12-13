@@ -8,7 +8,10 @@ import hmac
 import html
 import re
 import secrets
+import struct
 import time
+import urllib.parse
+import uuid
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
@@ -60,12 +63,13 @@ def create_access_token(
     email: str,
     role: str,
     expires_minutes: Optional[int] = None,
+    jti: Optional[str] = None,
 ) -> str:
-    """Create a signed JWT session token."""
+    """Create a signed JWT session token with optional unique jti for session revocation."""
     settings = get_settings()
     ttl = expires_minutes or settings.access_token_expire_minutes
     now = datetime.now(timezone.utc)
-    payload = {
+    payload: dict[str, Any] = {
         "sub": subject,
         "email": email,
         "role": role,
@@ -73,6 +77,8 @@ def create_access_token(
         "exp": int((now + timedelta(minutes=ttl)).timestamp()),
         "iss": "agentsphere-ai",
     }
+    if jti:
+        payload["jti"] = jti
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
@@ -198,3 +204,112 @@ class SlidingWindowRateLimiter:
 
 
 rate_limiter = SlidingWindowRateLimiter()
+
+
+def generate_totp_secret() -> str:
+    """Generate a 160-bit Base32 secret compatible with RFC 6238 authenticator apps."""
+    return base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
+
+
+def _totp_hotp(secret: str, counter: int, digits: int = 6) -> str:
+    padded = secret.upper().replace(" ", "")
+    padded += "=" * ((8 - len(padded) % 8) % 8)
+    key = base64.b32decode(padded, casefold=True)
+    msg = struct.pack(">Q", counter)
+    digest = hmac.new(key, msg, hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    code_int = (struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF) % (10**digits)
+    return str(code_int).zfill(digits)
+
+
+def verify_totp_code(secret: str, code: str, window: int = 1) -> bool:
+    """Verify a 6-digit RFC 6238 TOTP code with +/-1 step clock tolerance."""
+    clean = re.sub(r"\s+", "", code or "")
+    if not clean.isdigit() or len(clean) != 6:
+        return False
+    step = int(time.time()) // 30
+    for delta in range(-window, window + 1):
+        if hmac.compare_digest(_totp_hotp(secret, step + delta), clean):
+            return True
+    return False
+
+
+def build_otpauth_uri(email: str, secret: str, issuer: str = "AgentSphere AI") -> str:
+    label = urllib.parse.quote(f"{issuer}:{email}")
+    iss = urllib.parse.quote(issuer)
+    return f"otpauth://totp/{label}?secret={secret}&issuer={iss}&algorithm=SHA1&digits=6&period=30"
+
+
+def generate_recovery_codes(count: int = 8) -> tuple[list[str], list[str]]:
+    """Return (plaintext_codes, sha256_hashed_codes) for single-use MFA recovery."""
+    plain: list[str] = []
+    hashed: list[str] = []
+    for _ in range(count):
+        raw = f"{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}"
+        plain.append(raw)
+        hashed.append(hash_recovery_code(raw))
+    return plain, hashed
+
+
+def hash_recovery_code(code: str) -> str:
+    normalized = re.sub(r"[^A-Z0-9]", "", (code or "").upper())
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def parse_user_agent(ua: Optional[str]) -> tuple[str, str, str]:
+    """Derive honest (device_type, browser, os) metadata from HTTP User-Agent."""
+    raw = (ua or "").strip()
+    lower = raw.lower()
+    if not raw:
+        return "unknown", "Unknown Client", "Unknown OS"
+
+    if any(k in lower for k in ("iphone", "android", "mobile")):
+        device_type = "mobile"
+    elif "ipad" in lower or "tablet" in lower:
+        device_type = "tablet"
+    else:
+        device_type = "desktop"
+
+    if "edg/" in lower:
+        browser = "Microsoft Edge"
+    elif "chrome/" in lower and "chromium" not in lower:
+        browser = "Google Chrome"
+    elif "firefox/" in lower:
+        browser = "Mozilla Firefox"
+    elif "safari/" in lower and "chrome/" not in lower:
+        browser = "Apple Safari"
+    elif "python-httpx" in lower or "curl/" in lower:
+        browser = "API Client"
+    else:
+        browser = "Web Browser"
+
+    if "windows" in lower:
+        os_name = "Windows"
+    elif "mac os x" in lower or "macintosh" in lower:
+        os_name = "macOS"
+    elif "iphone" in lower or "ipad" in lower:
+        os_name = "iOS"
+    elif "android" in lower:
+        os_name = "Android"
+    elif "linux" in lower:
+        os_name = "Linux"
+    else:
+        os_name = "Unknown OS"
+
+    return device_type, browser, os_name
+
+
+def mask_ip(ip: Optional[str]) -> Optional[str]:
+    if not ip:
+        return None
+    if ":" in ip:
+        parts = ip.split(":")
+        return ":".join(parts[:3]) + "::*"
+    parts = ip.split(".")
+    if len(parts) == 4:
+        return f"{parts[0]}.{parts[1]}.*.*"
+    return None
+
+
+def new_session_jti() -> str:
+    return uuid.uuid4().hex

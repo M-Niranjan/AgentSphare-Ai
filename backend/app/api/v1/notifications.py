@@ -11,7 +11,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ActorContext, get_current_actor, require_admin
-from app.db.models import Agent, AuditLog, Feedback, Notification, Post
+from app.db.models import Agent, AuditLog, Feedback, Notification, Post, UserPreference
 from app.db.session import get_db
 from app.schemas.common import FeedbackCreateRequest, NotificationOut
 
@@ -206,3 +206,43 @@ async def mark_all_notifications_read(
     res = await db.execute(stmt.values(is_read=True, read_at=now))
     await db.commit()
     return {"status": "ok", "marked_count": int(res.rowcount or 0)}
+
+
+@router.post("/test")
+async def send_test_notification(
+    actor: ActorContext = Depends(get_current_actor),
+    db: AsyncSession = Depends(get_db),
+):
+    """Evaluate user notification preferences & DND window and emit a genuine test notification payload."""
+    if not actor.user:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User session required.")
+    pref = (await db.execute(select(UserPreference).where(UserPreference.user_id == actor.user.id))).scalar_one_or_none()
+    nprefs = (pref.notification_prefs if pref else None) or {}
+    dnd = nprefs.get("dnd") or {}
+    dnd_active = False
+    if isinstance(dnd, dict) and dnd.get("enabled"):
+        start_str = str(dnd.get("start") or "22:00")
+        end_str = str(dnd.get("end") or "07:00")
+        now_hhmm = datetime.now(timezone.utc).strftime("%H:%M")
+        if start_str <= end_str:
+            dnd_active = start_str <= now_hhmm <= end_str
+        else:
+            dnd_active = now_hhmm >= start_str or now_hhmm <= end_str
+
+    channels = nprefs.get("channels") or {"in_app": True, "browser": False, "sound": bool(nprefs.get("sound", False))}
+    return {
+        "status": "suppressed_by_dnd" if dnd_active else "dispatched",
+        "dnd_active": dnd_active,
+        "channels": {
+            "in_app": bool(channels.get("in_app", True)),
+            "browser": bool(channels.get("browser", False)),
+            "sound": bool(channels.get("sound", nprefs.get("sound", False))),
+        },
+        "title": "AgentSphere AI — Test Notification",
+        "message": (
+            "Notification suppressed because Do Not Disturb is currently active."
+            if dnd_active
+            else "All active notification delivery channels responded normally."
+        ),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }

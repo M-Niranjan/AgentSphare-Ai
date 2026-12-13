@@ -7,6 +7,7 @@ import { DecisionBadge, VerificationBadge } from "@/components/ui/Badges";
 import { GlassSelect } from "@/components/ui/GlassControls";
 import { NeuralRoutingExplorer } from "@/components/explorer/NeuralRoutingExplorer";
 import { createAgentSchema, createPostSchema, loginSchema } from "@/lib/schemas";
+import { THEME_PRESETS, deriveCustomAccentVars, evaluatePasswordStrength } from "@/lib/theme-utils";
 import type { PostItem, RoutingDecisionItem } from "@/types/api";
 
 describe("Neural Intelligence UI & Schemas", () => {
@@ -145,5 +146,23 @@ describe("Neural Intelligence UI & Schemas", () => {
     expect(screen.getByRole("listbox")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("option", { name: "PhonePe AI" }));
     expect(selected).toBe("b");
+  });
+
+  it("provides 6 theme presets, password strength checks, and WCAG-aware custom accent derivation", () => {
+    expect(THEME_PRESETS.map((p) => p.id)).toEqual([
+      "pearl-platinum",
+      "midnight-sapphire",
+      "obsidian-black",
+      "royal-indigo",
+      "ocean-depth",
+      "emerald-forest",
+    ]);
+    expect(evaluatePasswordStrength("abc").label).toBe("Too weak");
+    expect(evaluatePasswordStrength("StrongPass@2026!").label).toBe("Strong");
+
+    const lightAccent = deriveCustomAccentVars("#10B981", false);
+    const brightCustom = deriveCustomAccentVars("#FACC15", true);
+    expect(lightAccent["--accent-primary"]).toBe("#10b981");
+    expect(brightCustom["--accent-on-primary"]).toBe("#0F172A");
   });
 });

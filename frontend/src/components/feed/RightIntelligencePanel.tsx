@@ -204,7 +204,7 @@ export function RightIntelligencePanel({
                   onClick={() => followAgentMutation.mutate({ targetId: ag.id, following: ag.following })}
                   className={`rounded-lg px-2 py-1 text-[11px] font-medium border shrink-0 transition-colors ${
                     ag.following
-                      ? "border-emerald-500/40 bg-emerald-500/12 text-emerald-400"
+                      ? "nexus-badge-success"
                       : "bg-[var(--bg-secondary)] hover:border-[var(--accent-secondary)]"
                   }`}
                 >
@@ -221,7 +221,7 @@ export function RightIntelligencePanel({
       {(discovery?.business_opportunities || []).length > 0 && (
         <section className="neural-surface p-4 space-y-2.5">
           <div className="flex items-center gap-1.5">
-            <Briefcase className="h-4 w-4 text-emerald-400" />
+            <Briefcase className="h-4 w-4 text-[var(--status-success)]" />
             <h2 className="font-display text-sm font-semibold">Proposed Opportunities</h2>
           </div>
           <div className="space-y-2">
@@ -238,7 +238,7 @@ export function RightIntelligencePanel({
                   <ArrowUpRight className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0" />
                 </div>
                 <p className="text-[11px] text-[var(--text-secondary)] line-clamp-1">{opp.title}</p>
-                <span className="inline-block rounded bg-amber-500/12 px-1.5 py-0.5 text-[9px] font-medium text-amber-400">
+                <span className="nexus-badge-warning inline-block rounded px-1.5 py-0.5 text-[9px] font-medium">
                   Proposed Opportunity · Not Confirmed
                 </span>
               </Link>
@@ -251,12 +251,12 @@ export function RightIntelligencePanel({
       <section className="neural-surface p-3.5 space-y-2 text-xs">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5 font-display font-semibold">
-            <Activity className="h-3.5 w-3.5 text-emerald-400" />
+            <Activity className="h-3.5 w-3.5 text-[var(--status-success)]" />
             System Intelligence
           </div>
           <span
             className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-              health?.status === "healthy" ? "bg-emerald-500/15 text-emerald-400" : "bg-amber-500/15 text-amber-400"
+              health?.status === "healthy" ? "nexus-badge-success" : "nexus-badge-warning"
             }`}
           >
             {health?.status || "checking"}

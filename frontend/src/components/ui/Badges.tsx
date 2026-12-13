@@ -10,7 +10,7 @@ export function VerificationBadge({
 }) {
   if (verificationStatus === "suspended") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-red-500/10 px-2 py-0.5 text-[11px] font-medium text-red-400">
+      <span className="nexus-badge-error inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium">
         <Ban className="h-3 w-3" />
         Suspended
       </span>
@@ -20,7 +20,7 @@ export function VerificationBadge({
     return (
       <span
         title="Simulated demonstration agent — not officially operated or endorsed by the real-world company."
-        className="inline-flex items-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]"
+        className="inline-flex items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-alt)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]"
       >
         Simulated Demo
       </span>
@@ -28,14 +28,14 @@ export function VerificationBadge({
   }
   if (verificationStatus === "verified") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-500">
+      <span className="nexus-badge-success inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium">
         <ShieldCheck className="h-3 w-3" />
         Verified
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+    <span className="nexus-badge-warning inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium">
       <AlertTriangle className="h-3 w-3" />
       Pending
     </span>
@@ -45,7 +45,7 @@ export function VerificationBadge({
 export function DecisionBadge({ decision }: { decision: "selected" | "rejected" | "excluded" | string }) {
   if (decision === "selected") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2.5 py-0.5 text-xs font-medium text-emerald-500">
+      <span className="nexus-badge-success inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium">
         <CheckCircle2 className="h-3 w-3" />
         Selected
       </span>
@@ -53,14 +53,14 @@ export function DecisionBadge({ decision }: { decision: "selected" | "rejected" 
   }
   if (decision === "excluded") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-red-500/12 px-2.5 py-0.5 text-xs font-medium text-red-400">
+      <span className="nexus-badge-error inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium">
         <Ban className="h-3 w-3" />
         Excluded
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center rounded-full bg-[var(--bg-elevated)] px-2.5 py-0.5 text-xs font-medium text-[var(--text-secondary)]">
+    <span className="inline-flex items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-alt)] px-2.5 py-0.5 text-xs font-medium text-[var(--text-secondary)]">
       Rejected
     </span>
   );

@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Flame, Lock, Mail, Moon, ShieldCheck, Sparkles, Sun, User } from "lucide-react";
+import { ArrowRight, Fingerprint, Flame, Lock, Mail, Moon, ShieldCheck, Sparkles, Sun, User } from "lucide-react";
 
 import { apiFetch, ApiError } from "@/lib/api";
 import {
@@ -13,6 +13,7 @@ import {
   signInWithFirebaseGoogle,
 } from "@/lib/firebase";
 import { loginSchema, registerSchema } from "@/lib/schemas";
+import { base64UrlToBuffer, bufferToBase64Url, isWebAuthnSupported } from "@/lib/webauthn-client";
 import { useAuth, useTheme } from "@/components/providers/AppProviders";
 import { AgentSphereLogo } from "@/components/ui/Logo";
 import type { AuthResponse } from "@/types/api";
@@ -28,8 +29,15 @@ export default function LoginPage() {
   const [password, setPassword] = useState(firebaseEnabled ? "" : "AdminSphere@2026!");
   const [fullName, setFullName] = useState("");
   const [orgName, setOrgName] = useState("");
+  const [mfaStep, setMfaStep] = useState(false);
+  const [mfaCode, setMfaCode] = useState("");
+  const [passkeySupported, setPasskeySupported] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    setPasskeySupported(isWebAuthnSupported());
+  }, []);
 
   async function exchangeFirebaseToken(idToken: string, nameOverride?: string, orgOverride?: string) {
     const res = await apiFetch<AuthResponse>("/auth/firebase", {
@@ -88,19 +96,30 @@ export default function LoginPage() {
       }
       setSubmitting(true);
       try {
-        if (firebaseEnabled) {
+        if (firebaseEnabled && !mfaStep) {
           const idToken = await signInWithFirebaseEmail(parsed.data.email, parsed.data.password);
           await exchangeFirebaseToken(idToken);
         } else {
+          const cleanCode = mfaCode.trim();
+          const payload = mfaStep
+            ? cleanCode.includes("-")
+              ? { ...parsed.data, recovery_code: cleanCode }
+              : { ...parsed.data, totp_code: cleanCode }
+            : parsed.data;
           const res = await apiFetch<AuthResponse>("/auth/login", {
             method: "POST",
-            body: JSON.stringify(parsed.data),
+            body: JSON.stringify(payload),
           });
           loginWithToken(res.access_token, res.user);
           router.push(res.user.role === "platform_admin" ? "/admin" : "/agent");
         }
       } catch (err) {
-        setError(err instanceof ApiError ? err.message : firebaseEnabled ? formatFirebaseAuthError(err) : "Unable to connect to authentication service.");
+        if (err instanceof ApiError && err.status === 428) {
+          setMfaStep(true);
+          setError(null);
+        } else {
+          setError(err instanceof ApiError ? err.message : firebaseEnabled ? formatFirebaseAuthError(err) : "Unable to connect to authentication service.");
+        }
       } finally {
         setSubmitting(false);
       }
@@ -282,6 +301,22 @@ export default function LoginPage() {
               </div>
             </div>
 
+            {mode === "login" && mfaStep && (
+              <div className="rounded-lg border border-[var(--accent-primary)]/40 bg-[var(--accent-selected-bg)] p-3 space-y-2">
+                <label className="block text-xs font-medium text-[var(--accent-selected-fg)]">
+                  Two-Factor Verification Code (6-digit TOTP or Recovery Code)
+                </label>
+                <input
+                  type="text"
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value)}
+                  placeholder="123456 or ABCD-EF12"
+                  className="w-full rounded-lg border bg-[var(--bg-elevated)] px-3 py-2 text-sm font-mono outline-none"
+                  autoFocus
+                />
+              </div>
+            )}
+
             {error && (
               <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
                 {error}
@@ -293,10 +328,68 @@ export default function LoginPage() {
               disabled={submitting}
               className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-primary-hover)] px-4 py-2.5 text-sm font-medium text-white transition-colors disabled:opacity-60"
             >
-              {submitting ? "Authenticating..." : mode === "login" ? "Enter AgentSphere" : "Create Operator Account"}
+              {submitting ? "Authenticating..." : mfaStep ? "Verify Code & Sign In" : mode === "login" ? "Enter AgentSphere" : "Create Operator Account"}
               <ArrowRight className="h-4 w-4" />
             </button>
           </form>
+
+          {mode === "login" && passkeySupported && (
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={async () => {
+                setError(null);
+                setSubmitting(true);
+                try {
+                  const opts = await apiFetch<{
+                    challenge_token: string;
+                    publicKey: {
+                      challenge: string;
+                      rpId: string;
+                      timeout: number;
+                      userVerification: UserVerificationRequirement;
+                      allowCredentials: { type: "public-key"; id: string }[];
+                    };
+                  }>("/auth/passkeys/login/options", {
+                    method: "POST",
+                    body: JSON.stringify({ email: email.trim() || null }),
+                  });
+                  const cred = (await navigator.credentials.get({
+                    publicKey: {
+                      ...opts.publicKey,
+                      challenge: base64UrlToBuffer(opts.publicKey.challenge),
+                      allowCredentials: (opts.publicKey.allowCredentials || []).map((c) => ({
+                        type: "public-key",
+                        id: base64UrlToBuffer(c.id),
+                      })),
+                    },
+                  })) as PublicKeyCredential | null;
+                  if (!cred) throw new Error("Passkey sign-in was cancelled.");
+                  const assertResp = cred.response as AuthenticatorAssertionResponse;
+                  const res = await apiFetch<AuthResponse>("/auth/passkeys/login/verify", {
+                    method: "POST",
+                    body: JSON.stringify({
+                      challenge_token: opts.challenge_token,
+                      credential_id: cred.id,
+                      client_data_json: bufferToBase64Url(assertResp.clientDataJSON),
+                      authenticator_data: bufferToBase64Url(assertResp.authenticatorData),
+                      signature: bufferToBase64Url(assertResp.signature),
+                    }),
+                  });
+                  loginWithToken(res.access_token, res.user);
+                  router.push(res.user.role === "platform_admin" ? "/admin" : "/agent");
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Passkey sign-in failed.");
+                } finally {
+                  setSubmitting(false);
+                }
+              }}
+              className="mt-2.5 w-full inline-flex items-center justify-center gap-2 rounded-lg border bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] px-4 py-2 text-xs font-medium transition-colors disabled:opacity-60"
+            >
+              <Fingerprint className="h-4 w-4 text-[var(--accent-primary)]" />
+              Sign in with Passkey / Biometrics
+            </button>
+          )}
 
           {firebaseEnabled && (
             <div className="mt-3">

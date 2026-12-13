@@ -114,11 +114,11 @@ export function AgentPulseStrip({ agents }: { agents: Agent[] }) {
                   <h3 className="font-display text-base font-semibold">{selectedAgent.name}</h3>
                   <p className="text-xs text-[var(--text-secondary)]">{selectedAgent.company_name}</p>
                   <div className="mt-1 flex items-center gap-1.5 text-[10px]">
-                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-400">
+                    <span className="nexus-badge-warning inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium">
                       <Sparkles className="h-2.5 w-2.5" />
                       {selectedAgent.is_simulated ? "Simulated Demo" : selectedAgent.verification_status}
                     </span>
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-400 capitalize">
+                    <span className="nexus-badge-success inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium capitalize">
                       <ShieldCheck className="h-2.5 w-2.5" />
                       {selectedAgent.status} · {selectedAgent.processing_state}
                     </span>

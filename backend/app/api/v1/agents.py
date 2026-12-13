@@ -27,6 +27,8 @@ from app.db.models import (
     OrganisationMembership,
     Post,
     Subscription,
+    UserPreference,
+    UserProfile,
 )
 from app.db.session import get_db
 from app.schemas.common import (
@@ -70,6 +72,22 @@ async def list_agents(
     if mine_only and not actor.is_admin:
         stmt = stmt.where(Agent.organisation_id.in_(actor.organisation_ids or [uuid.UUID(int=0)]))
     agents = (await db.execute(stmt)).scalars().all()
+    if not actor.is_admin:
+        creator_ids = list({a.created_by for a in agents if a.created_by})
+        private_creators: set[uuid.UUID] = set()
+        if creator_ids:
+            pref_rows = (
+                await db.execute(select(UserPreference).where(UserPreference.user_id.in_(creator_ids)))
+            ).scalars().all()
+            for pr in pref_rows:
+                if isinstance(pr.privacy_prefs, dict) and pr.privacy_prefs.get("agent_discoverability") == "private":
+                    private_creators.add(pr.user_id)
+        if private_creators:
+            agents = [
+                a for a in agents
+                if a.created_by not in private_creators
+                or actor.can_manage_agent(a)
+            ]
     if search:
         q = search.lower().strip()
         agents = [

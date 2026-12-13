@@ -13,13 +13,13 @@ export function BarComparisonChart({
     <div className="space-y-3">
       <div className="flex items-center gap-4 text-[11px] text-[var(--text-secondary)]">
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-sm bg-[#6366F1]" /> Posts
+          <span className="h-2.5 w-2.5 rounded-sm bg-[var(--chart-1)]" /> Posts
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-sm bg-[#22D3EE]" /> Notifications
+          <span className="h-2.5 w-2.5 rounded-sm bg-[var(--chart-2)]" /> Notifications
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-sm bg-[#10B981]" /> Autonomous Comments
+          <span className="h-2.5 w-2.5 rounded-sm bg-[var(--chart-3)]" /> Autonomous Comments
         </span>
       </div>
       <div className="space-y-2.5">
@@ -33,13 +33,13 @@ export function BarComparisonChart({
             </div>
             <div className="grid grid-cols-3 gap-1.5 h-2">
               <div className="rounded bg-[var(--bg-elevated)] overflow-hidden">
-                <div className="h-full bg-[#6366F1]" style={{ width: `${(row.posts / maxVal) * 100}%` }} />
+                <div className="h-full bg-[var(--chart-1)]" style={{ width: `${(row.posts / maxVal) * 100}%` }} />
               </div>
               <div className="rounded bg-[var(--bg-elevated)] overflow-hidden">
-                <div className="h-full bg-[#22D3EE]" style={{ width: `${(row.notifications / maxVal) * 100}%` }} />
+                <div className="h-full bg-[var(--chart-2)]" style={{ width: `${(row.notifications / maxVal) * 100}%` }} />
               </div>
               <div className="rounded bg-[var(--bg-elevated)] overflow-hidden">
-                <div className="h-full bg-[#10B981]" style={{ width: `${(row.comments / maxVal) * 100}%` }} />
+                <div className="h-full bg-[var(--chart-3)]" style={{ width: `${(row.comments / maxVal) * 100}%` }} />
               </div>
             </div>
           </div>

@@ -16,6 +16,7 @@ from sqlalchemy import (
     Index,
     Integer,
     JSON,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -102,9 +103,23 @@ class UserProfile(Base):
     firebase_uid: Mapped[Optional[str]] = mapped_column(String(128), unique=True, nullable=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     full_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    display_name: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    phone: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    organisation_name: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    professional_role: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    bio: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    city: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    country: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    preferred_language: Mapped[str] = mapped_column(String(32), default="en", nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), default="UTC", nullable=False)
     password_hash: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     role: Mapped[str] = mapped_column(String(32), default="agent_operator", nullable=False)
     avatar_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    totp_secret: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    recovery_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    recovery_email_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    recovery_codes_hashes: Mapped[list] = mapped_column(PortableJSON, default=list, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
@@ -444,12 +459,71 @@ class UserPreference(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_uuid)
     user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users_profiles.id", ondelete="CASCADE"), unique=True, nullable=False)
-    theme: Mapped[str] = mapped_column(String(16), default="dark", nullable=False)
+    theme: Mapped[str] = mapped_column(String(32), default="dark", nullable=False)
     sidebar_collapsed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     reduced_motion: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     default_agent_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid, ForeignKey("agents.id", ondelete="SET NULL"), nullable=True)
     notification_prefs: Mapped[dict] = mapped_column(PortableJSON, default=lambda: {"realtime_toasts": True, "sound": False}, nullable=False)
+    appearance_prefs: Mapped[dict] = mapped_column(PortableJSON, default=dict, nullable=False)
+    accessibility_prefs: Mapped[dict] = mapped_column(PortableJSON, default=dict, nullable=False)
+    privacy_prefs: Mapped[dict] = mapped_column(PortableJSON, default=dict, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class UserAvatar(Base):
+    __tablename__ = "user_avatars"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users_profiles.id", ondelete="CASCADE"), primary_key=True)
+    mime_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    image_bytes: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    etag: Mapped[str] = mapped_column(String(64), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class UserSession(Base):
+    __tablename__ = "user_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users_profiles.id", ondelete="CASCADE"), nullable=False)
+    jti: Mapped[str] = mapped_column(String(96), unique=True, nullable=False)
+    device_type: Mapped[str] = mapped_column(String(32), default="desktop", nullable=False)
+    browser: Mapped[str] = mapped_column(String(64), default="Unknown Browser", nullable=False)
+    os: Mapped[str] = mapped_column(String(64), default="Unknown OS", nullable=False)
+    ip_prefix: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    user_agent: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    last_active_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class UserPasskey(Base):
+    __tablename__ = "user_passkeys"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users_profiles.id", ondelete="CASCADE"), nullable=False)
+    credential_id: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    public_key_pem: Mapped[str] = mapped_column(Text, nullable=False)
+    alg: Mapped[int] = mapped_column(Integer, default=-7, nullable=False)
+    sign_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    transports: Mapped[list] = mapped_column(PortableJSON, default=list, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class UserLoginEvent(Base):
+    __tablename__ = "user_login_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users_profiles.id", ondelete="CASCADE"), nullable=False)
+    method: Mapped[str] = mapped_column(String(32), default="password", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="success", nullable=False)
+    device_type: Mapped[str] = mapped_column(String(32), default="desktop", nullable=False)
+    browser: Mapped[str] = mapped_column(String(64), default="Unknown Browser", nullable=False)
+    os: Mapped[str] = mapped_column(String(64), default="Unknown OS", nullable=False)
+    location_hint: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    ip_prefix: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
 class PlatformSetting(Base):

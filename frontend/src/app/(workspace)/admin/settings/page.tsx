@@ -2,11 +2,12 @@
 
 import React, { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { Sliders } from "lucide-react";
+
 import { apiFetch } from "@/lib/api";
-import { useTheme } from "@/components/providers/AppProviders";
+import { SettingsShell } from "@/components/settings/SettingsShell";
 
 export default function AdminSettingsPage() {
-  const { theme, setTheme } = useTheme();
   const { data: relSettings } = useQuery({
     queryKey: ["relevance", "settings"],
     queryFn: () => apiFetch<{ weights: Record<string, number>; default_threshold: number }>("/relevance/settings"),
@@ -18,10 +19,6 @@ export default function AdminSettingsPage() {
   const [feedback, setFeedback] = useState(0.10);
   const [threshold, setThreshold] = useState(0.45);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
-
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [pwMsg, setPwMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (relSettings) {
@@ -43,118 +40,63 @@ export default function AdminSettingsPage() {
     onError: (err: Error) => setSavedMsg(err.message),
   });
 
-  const pwMutation = useMutation({
-    mutationFn: () =>
-      apiFetch("/auth/password", {
-        method: "POST",
-        body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
-      }),
-    onSuccess: () => {
-      setPwMsg("Password updated successfully.");
-      setCurrentPassword("");
-      setNewPassword("");
-    },
-    onError: (err: Error) => setPwMsg(err.message),
-  });
-
-  return (
-    <div className="space-y-6 max-w-3xl">
-      <div>
-        <h1 className="text-xl font-semibold">Platform Settings &amp; Relevance Controls</h1>
-        <p className="text-xs text-[var(--text-secondary)]">
-          Configure experimental relevance scoring weights, default threshold, appearance, and account security.
-        </p>
+  const adminGovernancePanel = (
+    <div className="neural-surface p-5 space-y-4 text-xs">
+      <div className="flex items-center gap-2 border-b pb-3">
+        <Sliders className="h-4 w-4 text-[var(--accent-primary)]" />
+        <div>
+          <h2 className="font-display text-sm font-semibold">Hybrid Relevance Engine Weights</h2>
+          <p className="text-[11px] text-[var(--text-muted)]">
+            Configure experimental routing weights and platform default threshold across the ecosystem.
+          </p>
+        </div>
       </div>
-
-      {/* Relevance Scoring Weights */}
-      <div className="neural-surface p-5 space-y-4 text-xs">
-        <h2 className="text-sm font-semibold">Hybrid Relevance Engine Weights</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block font-medium mb-1">Semantic Similarity ({semantic.toFixed(2)})</label>
-            <input type="range" min="0" max="1" step="0.05" value={semantic} onChange={(e) => setSemantic(Number(e.target.value))} className="w-full" />
-          </div>
-          <div>
-            <label className="block font-medium mb-1">Subscription Match ({subscription.toFixed(2)})</label>
-            <input type="range" min="0" max="1" step="0.05" value={subscription} onChange={(e) => setSubscription(Number(e.target.value))} className="w-full" />
-          </div>
-          <div>
-            <label className="block font-medium mb-1">Business Relationship ({relationship.toFixed(2)})</label>
-            <input type="range" min="0" max="1" step="0.05" value={relationship} onChange={(e) => setRelationship(Number(e.target.value))} className="w-full" />
-          </div>
-          <div>
-            <label className="block font-medium mb-1">Historical Feedback ({feedback.toFixed(2)})</label>
-            <input type="range" min="0" max="1" step="0.05" value={feedback} onChange={(e) => setFeedback(Number(e.target.value))} className="w-full" />
-          </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div>
+          <label className="block font-medium mb-1">Semantic Similarity ({semantic.toFixed(2)})</label>
+          <input type="range" min="0" max="1" step="0.05" value={semantic} onChange={(e) => setSemantic(Number(e.target.value))} className="w-full" />
         </div>
         <div>
-          <label className="block font-medium mb-1">Global Default Relevance Threshold ({(threshold * 100).toFixed(0)}%)</label>
-          <input type="range" min="0.15" max="0.90" step="0.01" value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} className="w-full max-w-sm" />
+          <label className="block font-medium mb-1">Subscription Match ({subscription.toFixed(2)})</label>
+          <input type="range" min="0" max="1" step="0.05" value={subscription} onChange={(e) => setSubscription(Number(e.target.value))} className="w-full" />
         </div>
-        <div className="flex items-center justify-between pt-2">
+        <div>
+          <label className="block font-medium mb-1">Business Relationship ({relationship.toFixed(2)})</label>
+          <input type="range" min="0" max="1" step="0.05" value={relationship} onChange={(e) => setRelationship(Number(e.target.value))} className="w-full" />
+        </div>
+        <div>
+          <label className="block font-medium mb-1">Historical Feedback ({feedback.toFixed(2)})</label>
+          <input type="range" min="0" max="1" step="0.05" value={feedback} onChange={(e) => setFeedback(Number(e.target.value))} className="w-full" />
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="flex items-center gap-2">
+            <label className="font-medium">Default Threshold ({(threshold * 100).toFixed(0)}%)</label>
+            <input type="range" min="0.15" max="0.90" step="0.01" value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} className="w-40" />
+          </div>
           <span className="text-[var(--text-muted)]">
             Sum: {(semantic + subscription + relationship + feedback).toFixed(2)} (target 1.00)
           </span>
-          <button
-            type="button"
-            onClick={() => saveWeightsMutation.mutate()}
-            className="rounded-lg bg-[var(--accent-primary)] px-4 py-2 font-medium text-white"
-          >
-            Save Scoring Config
-          </button>
-        </div>
-        {savedMsg && <p className="text-cyan-400">{savedMsg}</p>}
-      </div>
-
-      {/* Theme Appearance */}
-      <div className="neural-surface p-5 space-y-3 text-xs">
-        <h2 className="text-sm font-semibold">Neural Intelligence Appearance</h2>
-        <div className="flex gap-3">
-          <button
-            type="button"
-            onClick={() => setTheme("dark")}
-            className={`rounded-lg border px-4 py-2 font-medium ${theme === "dark" ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/15" : ""}`}
-          >
-            Dark Neural Theme
-          </button>
-          <button
-            type="button"
-            onClick={() => setTheme("light")}
-            className={`rounded-lg border px-4 py-2 font-medium ${theme === "light" ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/15" : ""}`}
-          >
-            Refined Light Theme
-          </button>
-        </div>
-      </div>
-
-      {/* Password Management */}
-      <div className="neural-surface p-5 space-y-3 text-xs">
-        <h2 className="text-sm font-semibold">Security &amp; Password Management</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <input
-            type="password"
-            value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
-            placeholder="Current password"
-            className="rounded-lg border bg-[var(--bg-elevated)] px-3 py-2 outline-none"
-          />
-          <input
-            type="password"
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            placeholder="New password (min 8 chars)"
-            className="rounded-lg border bg-[var(--bg-elevated)] px-3 py-2 outline-none"
-          />
         </div>
         <button
           type="button"
-          onClick={() => pwMutation.mutate()}
-          className="rounded-lg border bg-[var(--bg-elevated)] px-4 py-2 font-medium hover:border-[var(--accent-primary)]"
+          onClick={() => saveWeightsMutation.mutate()}
+          disabled={saveWeightsMutation.isPending}
+          className="nexus-btn-primary rounded-xl px-4 py-2 font-medium"
         >
-          Update Password
+          {saveWeightsMutation.isPending ? "Saving..." : "Save Scoring Config"}
         </button>
-        {pwMsg && <p className="text-cyan-400">{pwMsg}</p>}
       </div>
+      {savedMsg && <p className="text-[var(--status-info)] font-medium">{savedMsg}</p>}
     </div>
+  );
+
+  return (
+    <SettingsShell
+      title="Platform Settings & Personalisation Centre"
+      subtitle="Configure hybrid relevance scoring, profile identity, Nexus Elite themes, MFA, passkeys, accessibility, and privacy."
+      topSlot={adminGovernancePanel}
+    />
   );
 }

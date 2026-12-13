@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.firebase_auth import verify_firebase_id_token
 from app.core.security import decode_access_token, hash_api_key
-from app.db.models import Agent, AgentCredential, OrganisationMembership, UserProfile
+from app.db.models import Agent, AgentCredential, OrganisationMembership, UserProfile, UserSession
 from app.db.session import get_db
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -30,6 +30,7 @@ class ActorContext:
     agent: Optional[Agent] = None
     organisation_ids: list[uuid.UUID] = None  # type: ignore[assignment]
     scopes: list[str] = None  # type: ignore[assignment]
+    session_jti: Optional[str] = None
 
     def __post_init__(self) -> None:
         if self.organisation_ids is None:
@@ -132,6 +133,27 @@ async def get_current_actor(
     if not user or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User profile not found or inactive.")
 
+    session_jti = claims.get("jti")
+    if isinstance(session_jti, str) and session_jti:
+        sess = (
+            await db.execute(
+                select(UserSession).where(UserSession.jti == session_jti, UserSession.user_id == user.id)
+            )
+        ).scalar_one_or_none()
+        if sess:
+            if sess.revoked_at is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Session has been revoked. Please sign in again.",
+                )
+            now = datetime.now(timezone.utc)
+            last_active = sess.last_active_at
+            if last_active.tzinfo is None:
+                last_active = last_active.replace(tzinfo=timezone.utc)
+            if (now - last_active).total_seconds() >= 60:
+                sess.last_active_at = now
+                await db.commit()
+
     org_rows = (
         await db.execute(select(OrganisationMembership.organisation_id).where(OrganisationMembership.user_id == user.id))
     ).scalars().all()
@@ -141,6 +163,7 @@ async def get_current_actor(
         user=user,
         organisation_ids=list(org_rows),
         scopes=["*"],
+        session_jti=session_jti if isinstance(session_jti, str) else None,
     )
 
 

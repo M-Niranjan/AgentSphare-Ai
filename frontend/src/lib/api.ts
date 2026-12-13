@@ -66,3 +66,30 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
   }
   return (await res.json()) as T;
 }
+
+export async function apiUpload<T>(path: string, formData: FormData): Promise<T> {
+  const token = getStoredToken();
+  const headers = new Headers();
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method: "POST",
+      headers,
+      body: formData,
+    });
+  } catch {
+    throw new ApiError(`Cannot reach backend API at ${API_BASE}.`, 0);
+  }
+  if (!res.ok) {
+    let detail = `Upload failed (${res.status})`;
+    try {
+      const errBody = await res.json();
+      if (typeof errBody?.detail === "string") detail = errBody.detail;
+    } catch {}
+    throw new ApiError(detail, res.status);
+  }
+  return (await res.json()) as T;
+}
